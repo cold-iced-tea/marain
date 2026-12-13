@@ -1,5 +1,8 @@
 use std::fmt;
 
+/// Symbolic error code emitted on strict `orth` cloister boundary violations (Pitch #6 Threat 4).
+pub const E_ORTH_VIOLATION: &str = "E_ORTH_VIOLATION";
+
 /// Errors produced when decoding a Marain wire frame (text or binary IPC).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -28,6 +31,18 @@ pub enum DecodeError {
         actual: usize,
         max: usize,
     },
+    /// Invalid or forged `@tally` digest or epistemic marker (Pitch #3 Threat 1).
+    InvalidTallyDigest { line: usize, raw: String },
+    /// Non-finite, out-of-range, or disallowed float (`wager`, `@tremor`, `@strain`).
+    InvalidFloat {
+        line: usize,
+        field: &'static str,
+        raw: String,
+    },
+    /// Strict `orth` bijective cloister boundary violation (`E_ORTH_VIOLATION`, Pitch #6 Threat 4).
+    OrthViolation { line: usize, reason: String },
+    /// Invalid or forged `@foil` mutant missing mandatory `sim=true` (Pitch #7 Threat 4).
+    InvalidFoil { line: usize, reason: String },
     /// Invalid binary IPC magic, version, tag, or UTF-8 payload.
     InvalidBinary { offset: usize, message: String },
 }
@@ -74,6 +89,24 @@ impl fmt::Display for DecodeError {
             Self::LimitExceeded { field, actual, max } => {
                 write!(f, "decoder limit exceeded for `{field}`: {actual} > {max}")
             }
+            Self::InvalidTallyDigest { line, raw } => {
+                write!(
+                    f,
+                    "line {line}: invalid or empty @tally cryptographic digest `{raw}`"
+                )
+            }
+            Self::InvalidFloat { line, field, raw } => {
+                write!(
+                    f,
+                    "line {line}: invalid or out-of-range float for `{field}`: `{raw}`"
+                )
+            }
+            Self::OrthViolation { line, reason } => {
+                write!(f, "{E_ORTH_VIOLATION} (line {line}): {reason}")
+            }
+            Self::InvalidFoil { line, reason } => {
+                write!(f, "line {line}: invalid @foil: {reason}")
+            }
             Self::InvalidBinary { offset, message } => {
                 write!(f, "binary offset {offset}: {message}")
             }
@@ -104,6 +137,23 @@ pub enum EncodeError {
         actual: usize,
         max: usize,
     },
+    /// Invalid or empty `@tally` cryptographic digest (Pitch #3 Threat 1).
+    InvalidTallyDigest { raw: String },
+    /// Non-finite, out-of-range, or disallowed float (`wager`, `@tremor`, `@strain`).
+    InvalidFloat {
+        field: &'static str,
+        message: String,
+    },
+    /// Strict `orth` bijective cloister boundary violation (`E_ORTH_VIOLATION`, Pitch #6 Threat 4).
+    OrthViolation { reason: String },
+    /// Invalid or forged `@foil` mutant missing mandatory `sim=true` (Pitch #7 Threat 4).
+    InvalidFoil { reason: String },
+    /// Contradictory `@strain` invariant (e.g. `window == 0`, `tremor_count > window`, or non-zero score/trend/top_kind with `tremor_count == 0`).
+    InvalidStrain { reason: String },
+    /// Invalid `SymbolRecord` invariant (e.g. empty `file`/`kind` or inverted `start_line > end_line`).
+    InvalidSymbol { reason: String },
+    /// Contradictory `@edit` / `@cutover` pin invariant (e.g. mismatched pins or `pre_hash == post_hash`).
+    InvalidCutover { reason: String },
     /// `FrameBody::Symbols` was empty (use `FrameBody::Empty` instead).
     EmptySymbols,
 }
@@ -132,6 +182,27 @@ impl fmt::Display for EncodeError {
             Self::InvalidEgoHop { message } => write!(f, "invalid ego-map hop: {message}"),
             Self::LimitExceeded { field, actual, max } => {
                 write!(f, "encoder limit exceeded for `{field}`: {actual} > {max}")
+            }
+            Self::InvalidTallyDigest { raw } => {
+                write!(f, "invalid or empty @tally cryptographic digest `{raw}`")
+            }
+            Self::InvalidFloat { field, message } => {
+                write!(f, "invalid float for `{field}`: {message}")
+            }
+            Self::OrthViolation { reason } => {
+                write!(f, "{E_ORTH_VIOLATION}: {reason}")
+            }
+            Self::InvalidFoil { reason } => {
+                write!(f, "invalid @foil: {reason}")
+            }
+            Self::InvalidStrain { reason } => {
+                write!(f, "invalid @strain: {reason}")
+            }
+            Self::InvalidSymbol { reason } => {
+                write!(f, "invalid symbol record: {reason}")
+            }
+            Self::InvalidCutover { reason } => {
+                write!(f, "invalid @cutover/@edit invariant: {reason}")
             }
             Self::EmptySymbols => {
                 write!(

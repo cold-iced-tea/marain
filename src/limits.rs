@@ -31,3 +31,23 @@ pub const MAX_SLICE_ENTRIES: usize = 1024;
 pub const MAX_MARKERS: usize = 1024;
 /// Maximum symbolic error code length in bytes.
 pub const MAX_ERROR_CODE_LEN: usize = 64;
+/// Hard compact wire byte cap for an `@aspect` structural surface digest (50-150 B budget).
+pub const MAX_ASPECT_COMPACT_BYTES: usize = 150;
+/// Maximum symbol sigils in an `@aspect` digest.
+pub const MAX_ASPECT_SIGILS: usize = 32;
+/// Maximum CPG taint tags in an `@aspect` digest.
+pub const MAX_ASPECT_TAINT: usize = 32;
+/// Maximum AST motif hashes in an `@aspect` digest.
+pub const MAX_ASPECT_MOTIFS: usize = 32;
+/// Minimum lowercase hex length for a cryptographic `@tally` / `@foil` digest payload.
+pub const MIN_TALLY_DIGEST_HEX: usize = 16;
+/// Maximum byte length for a `@tally` digest string (`sha512:` + 128 hex chars = 135 bytes).
+pub const MAX_TALLY_DIGEST_LEN: usize = 135;
+/// Maximum byte length for a `@tremor` or `@strain` identifier/subject field.
+pub const MAX_TREMOR_FIELD_BYTES: usize = 512;
+/// Maximum rolling window size / tremor count for a `@strain` summary.
+pub const MAX_STRAIN_WINDOW: u32 = 10_000;
+/// Maximum byte length of a standalone `@tremor`, `@strain`, or `@foil` wire line.
+pub const MAX_MARKER_LINE_BYTES: usize = 16 * 1024;
+/// Maximum byte length of a single float wire token.
+pub const MAX_FLOAT_TOKEN_BYTES: usize = 64;

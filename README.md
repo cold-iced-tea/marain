@@ -46,6 +46,7 @@ let frame = Frame {
         loop_signal: LoopSignal::new("ok", 1),
         illocution: Some(Illocution::Assert),
         durability: Some(Durability::Durable),
+        wager: None,
     },
     body: FrameBody::Navigation(NavFrame {
         root: "src/auth.rs:verify".into(),
@@ -96,8 +97,18 @@ Wire output (v0.3 explicit framing):
   `!suspended` markers.
 - **v0.3 structured frames**: `@edit` / `@cutover` with mandatory non-empty
   hash pins, `@ego` bounded k-hop maps with CPG roles, taint labels, and
-  `current-attention` cues, `@slice` federated slices, and symbolic `@err`
-  frames (rejecting phrase-shaped error prose).
+  `current-attention` cues, `@slice` federated slices (omitting default
+  `dur=durable`/`conf=exact` while preserving bijective decode), symbolic `@err`
+  frames (rejecting phrase-shaped error prose), `@aspect` (compact surface digest,
+  hard-capped at `<= 150 B` with deterministic truncation), `@tally`
+  (hash-pinned primary evidence), `@hearsay` (`epistemic=hearsay`, unpinned
+  secondary prose claim strictly separated from `@tally`), `@tremor` (near-miss
+  precursor tag on a passing run with optional per-model baseline `mu_0`),
+  `@strain` (rolling precursor stress score in `[0.0, 1.0]` with trend
+  `rising | steady | cooling`), optional calibrated `wager=<f>` (calibrated
+  confidence stake in `[0.0, 1.0]`, where `UNKNOWN` / abstain carries zero wager
+  and zero forfeit cost), and `@foil` (AST-forged synthetic defect mutant
+  carrying unforgeable simulation marker `sim=true`).
 - **Deterministic binary IPC (`MRN3`) & Scry projection**: `encode_binary` /
   `decode_binary` with strict pre-allocation resource caps and `project_to_scry`
   for structured graph projection.
@@ -105,6 +116,10 @@ Wire output (v0.3 explicit framing):
   Unicode, quotes, newlines, and control characters round-trip without
   ambiguity; duplicate attributes and inconsistent truncation counts are
   rejected fail-closed.
+- **Strict `orth` cloister boundary (`orth` = strict bijective wire boundary)**:
+  `encode_orth` / `decode_orth` enforce canonical v0.3 wire format across
+  cloister walls, rejecting loose prose, unpinned `@hearsay`, duplicate
+  attributes, or non-canonical re-encodings with `E_ORTH_VIOLATION`.
 - **MSRV**: Rust 1.88 (edition 2024).
 - **Formal specification**: see [SPEC.md](SPEC.md).
 
