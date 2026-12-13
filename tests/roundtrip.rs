@@ -1,6 +1,9 @@
 use marain::{
-    Direction, EdgeGroup, EdgeUnit, Frame, FrameBody, Header, LoopSignal, Marker, MatchKind,
-    NavEdge, NavFrame, Provenance, SymbolRecord, decode, encode, try_encode,
+    AttentionCue, Confidence, CpgRole, CutoverState, Direction, Durability, EdgeGroup, EdgeUnit,
+    EditFrame, EgoEdge, EgoMap, EgoNode, FederatedId, FederatedSlice, Frame, FrameBody, Header,
+    Illocution, LoopSignal, Marker, MatchKind, NavEdge, NavFrame, Provenance, SliceEntry,
+    StagedCutover, SymbolRecord, SymbolicError, decode, decode_binary, encode, encode_binary,
+    project_to_scry, try_encode,
 };
 
 /// Minimal deterministic xorshift64* PRNG (zero external dependencies).
@@ -34,7 +37,7 @@ impl Rng {
     fn noise(&mut self, max_len: usize) -> String {
         const ALPHABET: &[char] = &[
             'a', 'Z', '0', 'ñ', '⚙', '🚲', '_', '.', ':', '/', '"', '#', ' ', '\\', '@', '!', '\n',
-            '\t', '\r', '\u{2028}', '\0', '[', ']', '(', ')', ',',
+            '\t', '\r', '\u{2028}', '\u{2029}', '\0', '[', ']', '(', ')', ',',
         ];
         let len = self.range(max_len);
         let mut s = String::with_capacity(len);
@@ -54,6 +57,19 @@ impl Rng {
         }
     }
 
+    fn nonempty_hash(&mut self) -> String {
+        format!("{:08x}{:08x}", self.next_u64() as u32, self.next_u64() as u32)
+    }
+
+    fn nonempty_ident(&mut self) -> String {
+        let s = self.ident();
+        if s.trim().is_empty() {
+            format!("sym_{}", self.range(999))
+        } else {
+            s
+        }
+    }
+
     fn file_path(&mut self) -> String {
         match self.range(5) {
             0 => format!("src/mod_{}.rs", self.range(6)),
@@ -64,10 +80,64 @@ impl Rng {
         }
     }
 
+    fn gen_illocution(&mut self) -> Illocution {
+        if self.bool() {
+            Illocution::Assert
+        } else {
+            Illocution::Petition
+        }
+    }
+
+    fn gen_durability(&mut self) -> Durability {
+        match self.range(3) {
+            0 => Durability::Volatile,
+            1 => Durability::Normal,
+            _ => Durability::Durable,
+        }
+    }
+
+    fn gen_confidence(&mut self) -> Confidence {
+        match self.range(4) {
+            0 => Confidence::Exact,
+            1 => Confidence::Heuristic,
+            2 => Confidence::Dynamic,
+            _ => Confidence::Unknown,
+        }
+    }
+
+    fn gen_cpg_role(&mut self) -> CpgRole {
+        match self.range(4) {
+            0 => CpgRole::Source,
+            1 => CpgRole::Transform,
+            2 => CpgRole::Guard,
+            _ => CpgRole::Sink,
+        }
+    }
+
+    fn gen_provenance(&mut self) -> Provenance {
+        match self.range(4) {
+            0 => Provenance::StaticExact,
+            1 => Provenance::StaticHeuristic,
+            2 => Provenance::Dynamic,
+            _ => Provenance::Unknown,
+        }
+    }
+
+    fn gen_cutover_state(&mut self) -> CutoverState {
+        match self.range(5) {
+            0 => CutoverState::Pending,
+            1 => CutoverState::Staged,
+            2 => CutoverState::Committed,
+            3 => CutoverState::Aborted,
+            _ => CutoverState::RolledBack,
+        }
+    }
+
     fn gen_header(&mut self) -> Header {
-        let version = match self.range(3) {
-            0 => Some("0.2.1".to_owned()),
-            1 => None,
+        let version = match self.range(4) {
+            0 => Some("0.3".to_owned()),
+            1 => Some("0.2.1".to_owned()),
+            2 => None,
             _ => Some(self.noise(6)),
         };
         let inv_len = self.range(4);
@@ -83,6 +153,16 @@ impl Rng {
             2 => "stop".to_owned(),
             _ => self.noise(6),
         };
+        let illocution = if self.bool() {
+            Some(self.gen_illocution())
+        } else {
+            None
+        };
+        let durability = if self.bool() {
+            Some(self.gen_durability())
+        } else {
+            None
+        };
         Header {
             version,
             task: self.ident(),
@@ -90,6 +170,8 @@ impl Rng {
             inv,
             quarantined,
             loop_signal: LoopSignal::new(action, self.range(20) as u64),
+            illocution,
+            durability,
         }
     }
 
@@ -142,6 +224,8 @@ impl Rng {
             doc_hash: self.bool().then(|| self.ident()),
             match_kind,
             quarantined: self.range(5) == 0,
+            durability: self.bool().then(|| self.gen_durability()),
+            confidence: self.bool().then(|| self.gen_confidence()),
             signature: self.bool().then(|| {
                 if self.bool() {
                     format!("fn {}() -> Result<()>", self.ident())
@@ -155,12 +239,7 @@ impl Rng {
     }
 
     fn gen_edge_group(&mut self) -> EdgeGroup {
-        let provenance = match self.range(4) {
-            0 => Provenance::StaticExact,
-            1 => Provenance::StaticHeuristic,
-            2 => Provenance::Dynamic,
-            _ => Provenance::Unknown,
-        };
+        let provenance = self.gen_provenance();
         let direction = if self.bool() {
             Direction::In
         } else {
@@ -189,7 +268,15 @@ impl Rng {
                 _ => self.noise(14),
             };
             let count = (self.range(6) + 1) as u32;
-            entries.push(NavEdge::new(target, count));
+            let cpg_role = self.bool().then(|| self.gen_cpg_role());
+            let taint_len = self.range(3);
+            let taint = (0..taint_len).map(|_| self.ident()).collect();
+            entries.push(NavEdge {
+                target,
+                count,
+                cpg_role,
+                taint,
+            });
         }
 
         let displayed_peers = entries.len();
@@ -211,6 +298,128 @@ impl Rng {
             total_peers,
             total_units,
             entries,
+        }
+    }
+
+    fn gen_cutover(&mut self) -> StagedCutover {
+        StagedCutover {
+            staged_cutover_id: format!("cut_{}", self.range(1000)),
+            symbol_id: self.nonempty_ident(),
+            signature_hash: self.nonempty_hash(),
+            body_hash: self.nonempty_hash(),
+            pre_hash: self.nonempty_hash(),
+            post_hash: self.nonempty_hash(),
+            cutover_state: self.gen_cutover_state(),
+        }
+    }
+
+    fn gen_edit(&mut self) -> EditFrame {
+        let patch_kind = match self.range(4) {
+            0 => "replace".to_owned(),
+            1 => "rename".to_owned(),
+            2 => "extract".to_owned(),
+            _ => self.ident(),
+        };
+        EditFrame {
+            symbol_id: self.nonempty_ident(),
+            expected_sig_hash: self.nonempty_hash(),
+            expected_body_hash: self.nonempty_hash(),
+            patch_kind,
+            new_sig_hash: self.bool().then(|| self.nonempty_hash()),
+            new_body_hash: self.bool().then(|| self.nonempty_hash()),
+            cutover: self.bool().then(|| self.gen_cutover()),
+            payload: self
+                .bool()
+                .then(|| format!("fn patched() {{\n  // {}\n}}\n", self.noise(16))),
+        }
+    }
+
+    fn gen_ego_map(&mut self) -> EgoMap {
+        let max_hops = (self.range(2) + 1) as u8;
+        let n_nodes = self.range(5);
+        let nodes = (0..n_nodes)
+            .map(|_| EgoNode {
+                id: self.ident(),
+                hop: self.range(usize::from(max_hops) + 1) as u8,
+                role: self.bool().then(|| self.gen_cpg_role()),
+                durability: self.bool().then(|| self.gen_durability()),
+                confidence: self.bool().then(|| self.gen_confidence()),
+            })
+            .collect();
+        let n_edges = self.range(5);
+        let edges = (0..n_edges)
+            .map(|_| EgoEdge {
+                from: self.ident(),
+                to: self.ident(),
+                kind: if self.bool() {
+                    "DATAFLOW".to_owned()
+                } else {
+                    self.ident()
+                },
+                provenance: self.gen_provenance(),
+                role: self.bool().then(|| self.gen_cpg_role()),
+                taint: (0..self.range(3)).map(|_| self.ident()).collect(),
+            })
+            .collect();
+        let n_cues = self.range(4);
+        let next_hops = (0..n_cues)
+            .map(|i| AttentionCue {
+                target: self.ident(),
+                priority: (i as u8) + 1,
+                cue_code: match self.range(3) {
+                    0 => "TAINT_SINK".to_owned(),
+                    1 => "CALLER_FANIN".to_owned(),
+                    _ => self.ident(),
+                },
+            })
+            .collect();
+        EgoMap {
+            focus: self.ident(),
+            max_hops,
+            nodes,
+            edges,
+            next_hops,
+        }
+    }
+
+    fn gen_slice(&mut self) -> FederatedSlice {
+        let count = self.range(5);
+        let entries: Vec<SliceEntry> = (0..count)
+            .map(|_| SliceEntry {
+                id: FederatedId::new(self.ident(), self.ident(), self.file_path(), self.ident()),
+                kind: if self.bool() {
+                    "function".to_owned()
+                } else {
+                    self.ident()
+                },
+                confidence: self.gen_confidence(),
+                role: self.bool().then(|| self.gen_cpg_role()),
+            })
+            .collect();
+        let extra = if self.bool() { self.range(10) } else { 0 };
+        FederatedSlice {
+            slice_id: self.ident(),
+            durability: self.gen_durability(),
+            confidence: self.gen_confidence(),
+            total_items: entries.len() + extra,
+            entries,
+        }
+    }
+
+    fn gen_error(&mut self) -> SymbolicError {
+        const CODES: &[&str] = &[
+            "E_HASH_MISMATCH",
+            "E_NOT_FOUND",
+            "E_PETITION_HELD",
+            "E_QUORUM_REQUIRED",
+            "E_SCHEMA_MISMATCH",
+            "E_CYCLE_DETECTED",
+        ];
+        SymbolicError {
+            illocution: self.gen_illocution(),
+            code: CODES[self.range(CODES.len())].to_owned(),
+            subject: self.bool().then(|| self.ident()),
+            retryable: self.bool(),
         }
     }
 
@@ -255,7 +464,7 @@ impl Rng {
 
     fn gen_frame(&mut self) -> Frame {
         let header = self.gen_header();
-        let body = match self.range(4) {
+        let body = match self.range(9) {
             0 => FrameBody::Empty,
             1 => {
                 let n = self.range(4) + 1;
@@ -273,10 +482,15 @@ impl Rng {
                     groups,
                 })
             }
-            _ => FrameBody::NotFound {
+            3 => FrameBody::NotFound {
                 do_not_infer: self.bool(),
                 query: self.noise(16),
             },
+            4 => FrameBody::Edit(self.gen_edit()),
+            5 => FrameBody::Cutover(self.gen_cutover()),
+            6 => FrameBody::EgoMap(self.gen_ego_map()),
+            7 => FrameBody::Slice(self.gen_slice()),
+            _ => FrameBody::Error(self.gen_error()),
         };
         let m_count = self.range(4);
         let markers = (0..m_count).map(|_| self.gen_marker()).collect();
@@ -293,6 +507,8 @@ fn seeded_10000_case_generative_roundtrip() {
     let mut rng = Rng::new(0x0213_CAFE_BABE_1337);
     for case in 0..10_000 {
         let frame = rng.gen_frame();
+
+        // Substrate B: LLM-Text UID wire codec round-trip
         let strict_wire = try_encode(&frame)
             .unwrap_or_else(|e| panic!("case {case}: try_encode failed: {e}\nframe={frame:#?}"));
         let wire = encode(&frame);
@@ -302,7 +518,23 @@ fn seeded_10000_case_generative_roundtrip() {
         });
         assert_eq!(
             decoded, frame,
-            "case {case}: round-trip mismatch\nwire:\n{wire}"
+            "case {case}: text round-trip mismatch\nwire:\n{wire}"
         );
+
+        // Substrate C: Deterministic binary IPC codec round-trip parity
+        let bin = encode_binary(&frame).unwrap_or_else(|e| {
+            panic!("case {case}: encode_binary failed: {e}\nframe={frame:#?}")
+        });
+        let bin_decoded = decode_binary(&bin)
+            .unwrap_or_else(|e| panic!("case {case}: decode_binary failed: {e}\nframe={frame:#?}"));
+        assert_eq!(
+            bin_decoded, frame,
+            "case {case}: binary IPC round-trip mismatch"
+        );
+
+        // Substrate D: Scry display-primitive projection
+        let proj = project_to_scry(&frame);
+        assert_eq!(proj.task, frame.header.task);
+        assert!(!proj.primitives.is_empty());
     }
 }

@@ -1,11 +1,11 @@
 [package]
 name = "marain"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/cold-iced-tea/marain"
-description = "Reversible, token-efficient agent wire grammar (Marain v0.2.1) for Leyline, Summonr, and Scry"
+description = "Reversible, token-efficient agent wire grammar (Marain v0.3) for Leyline, Summonr, and Scry"
 readme = "README.md"
 keywords = ["marain", "wire-protocol", "codec", "llm", "agents"]
 categories = ["encoding", "parser-implementations"]

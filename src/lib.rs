@@ -1,14 +1,21 @@
-//! **Marain v0.2.1** — a zero-dependency, strictly reversible, token-efficient
-//! agent wire grammar shared across Leyline, Summonr, and Scry.
+//! **Marain v0.3** — a zero-dependency, strictly reversible, token-efficient
+//! transmission-first 3-substrate wire protocol shared across Leyline, Summonr, and Scry.
+//!
+//! # Substrates
+//! 1. **Canonical Semantic IR** ([`model`], [`limits`], [`error`])
+//! 2. **LLM-Text UID Wire Codec** ([`codec`], [`atom`]) — `@ok/0.3` with full v0.2.1 backward decoding
+//! 3. **Deterministic Zero-Dep Binary IPC Codec** ([`binary`]) — bounded allocation, IR-exact round-trip
+//! 4. **Scry Display-Primitive Projection Adapter** ([`scry`])
 //!
 //! # Round-trip guarantee
 //!
-//! For every valid [`Frame`], `decode(&encode(&frame)) == Ok(frame)`.
+//! For every valid [`Frame`], `decode(&try_encode(&frame)?) == Ok(frame)` and
+//! `decode_binary(&encode_binary(&frame)?) == Ok(frame)`.
 //!
 //! ```
 //! use marain::{
 //!     Direction, EdgeGroup, EdgeUnit, Frame, FrameBody, Header, NavEdge, NavFrame, Provenance,
-//!     decode, encode,
+//!     decode, decode_binary, encode, encode_binary,
 //! };
 //!
 //! let frame = Frame {
@@ -32,17 +39,26 @@
 //! };
 //! let wire = encode(&frame);
 //! assert_eq!(decode(&wire).unwrap(), frame);
+//! let bin = encode_binary(&frame).unwrap();
+//! assert_eq!(decode_binary(&bin).unwrap(), frame);
 //! ```
 
 pub mod atom;
+pub mod binary;
 pub mod codec;
 pub mod error;
+pub mod limits;
 pub mod model;
+pub mod scry;
 
 pub use atom::{decode_atom, encode_atom};
-pub use codec::{decode, encode, try_encode};
+pub use binary::{BINARY_MAGIC, BINARY_VERSION, decode_binary, encode_binary};
+pub use codec::{decode, encode, encode_uid, try_encode};
 pub use error::{DecodeError, EncodeError};
 pub use model::{
-    Direction, EdgeGroup, EdgeUnit, Frame, FrameBody, Header, LoopSignal, Marker, MatchKind,
-    NavEdge, NavFrame, PROTOCOL_VERSION, Provenance, SymbolRecord,
+    AttentionCue, Confidence, CpgRole, CutoverState, Direction, Durability, EdgeGroup, EdgeUnit,
+    EditFrame, EgoEdge, EgoMap, EgoNode, FederatedId, FederatedSlice, Frame, FrameBody, Header,
+    Illocution, LoopSignal, Marker, MatchKind, NavEdge, NavFrame, PROTOCOL_VERSION, Provenance,
+    SliceEntry, StagedCutover, SymbolRecord, SymbolicError, is_valid_symbolic_error_code,
 };
+pub use scry::{ScryPrimitive, ScryProjection, project_to_scry};

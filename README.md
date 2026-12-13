@@ -1,16 +1,18 @@
 # marain
 
 **Marain** is a zero-dependency, strictly reversible, token-efficient wire
-grammar for agent tool responses, shared across **Leyline**, **Summonr**, and
-**Scry**.
+grammar and deterministic binary IPC codec for agent tool responses, shared
+across **Leyline**, **Summonr**, and **Scry**.
 
 ## Why Marain?
 
 JSON tool payloads repeat structural keys on every symbol and graph edge,
 burning context budget and hiding epistemic state (quarantined files, parse
-freezes, unsearched layers, or truncated caller lists). Marain v0.2.1 replaces
-repetitive JSON envelopes with a compact, line-oriented grammar that remains
-100% bijective (`decode(&encode(&frame)) == Ok(frame)`).
+freezes, unsearched layers, or truncated caller lists). Marain v0.3.0 replaces
+repetitive JSON envelopes with a compact, line-oriented grammar (and a matching
+`MRN3` binary IPC format) that remains 100% bijective
+(`decode(&try_encode(&frame)?) == Ok(frame)` and
+`decode_binary(&encode_binary(&frame)?) == Ok(frame)`).
 
 ### Measured Token Savings (v0.2.1 Offline Review)
 
@@ -29,18 +31,21 @@ Measured across 2,672 clean targets in five Python repositories (targets with
 
 ```rust
 use marain::{
-    Direction, EdgeGroup, EdgeUnit, Frame, FrameBody, Header, LoopSignal,
-    NavEdge, NavFrame, Provenance, decode, encode,
+    CpgRole, Direction, Durability, EdgeGroup, EdgeUnit, Frame, FrameBody,
+    Header, Illocution, LoopSignal, NavEdge, NavFrame, Provenance,
+    decode, decode_binary, encode_binary, try_encode,
 };
 
 let frame = Frame {
     header: Header {
-        version: Some("0.2.1".into()),
+        version: Some("0.3".into()),
         task: "r7".into(),
         updated: 1,
         inv: vec!["c1".into()],
         quarantined: Some(0),
         loop_signal: LoopSignal::new("ok", 1),
+        illocution: Some(Illocution::Assert),
+        durability: Some(Durability::Durable),
     },
     body: FrameBody::Navigation(NavFrame {
         root: "src/auth.rs:verify".into(),
@@ -52,46 +57,54 @@ let frame = Frame {
             total_peers: 2,
             total_units: 3,
             entries: vec![
-                NavEdge::new("src/api.rs:login", 2),
-                NavEdge::new("src/api.rs:refresh", 1),
+                NavEdge::new("src/api.rs:login", 2).with_cpg(CpgRole::Source, vec![]),
+                NavEdge::new("src/api.rs:refresh", 1).with_cpg(CpgRole::Source, vec![]),
             ],
         }],
     }),
     markers: vec![],
 };
 
-let wire = encode(&frame);
-let parsed = decode(&wire).expect("reversible decode");
-assert_eq!(parsed, frame);
+let wire = try_encode(&frame).expect("valid frame");
+assert_eq!(decode(&wire).expect("reversible decode"), frame);
+
+let bytes = encode_binary(&frame).expect("valid binary IPC frame");
+assert_eq!(decode_binary(&bytes).expect("reversible binary decode"), frame);
 ```
 
-Wire output:
+Wire output (v0.3 explicit framing):
 
 ```text
-@ok/0.2.1 task=r7 updated=1 inv=[c1] quarantined=0 loop=ok(1)
+@ok/0.3 task=r7 updated=1 inv=[c1] quarantined=0 loop=ok(1) act=ASSERT dur=durable
 @ src/auth.rs:verify
-  = <- CALLS 2 sites=3
-    src/api.rs
-      login x2
-      refresh
+  exact in CALLS 2 sites=3
+    src/api.rs:login x2 role=source
+    src/api.rs:refresh role=source
 ```
 
 ## Features
 
 - **Zero runtime dependencies**: pure Rust (`std` only, edition 2024).
-- **Reversible atom escaping**: untrusted paths, Unicode, quotes, newlines, and
-  control characters round-trip without ambiguity.
-- **Explicit epistemic markers**: `@not_found`, scoped `@none` / `@unknown` /
-  `@unsearched`, `@quarantined`, `!stale` (invalidation), and `!suspended`
-  (recoverable parse freeze).
-- **Verified truncation arithmetic**: `try_encode` and `decode` strictly reject
-  inconsistent `total`/`displayed`/`omitted` and unit counts (including uncapped
-  groups where `total_units != displayed_units`), while infallible `encode`
-  clamps inconsistent counts to valid bounds so it never emits an undecodable
-  frame.
-- **v0.1/Leyline header compatibility**: `decode` accepts headers without
-  `quarantined=` (decoding as `None`), while `encode` always emits explicit
-  `quarantined=<n|?>`.
+- **Explicit v0.3 framing & v0.2.1 backward compatibility**: flattened
+  `file:symbol` leaves, readable provenance (`exact`/`heuristic`/`dynamic`) and
+  direction (`in`/`out`), compact `encode_uid` mode, and full decoding of
+  v0.2.1 and v0.1 wire frames.
+- **Illocutionary & epistemic tags**: strict `act=ASSERT|PETITION` (with `?`
+  normalized fail-closed to `PETITION`), `dur=volatile|normal|durable`,
+  `conf=exact|heuristic|dynamic|unknown`, and explicit `@not_found`, scoped
+  `@none` / `@unknown` / `@unsearched`, `@quarantined`, `!stale`, and
+  `!suspended` markers.
+- **v0.3 structured frames**: `@edit` / `@cutover` with mandatory non-empty
+  hash pins, `@ego` bounded k-hop maps with CPG roles, taint labels, and
+  `current-attention` cues, `@slice` federated slices, and symbolic `@err`
+  frames (rejecting phrase-shaped error prose).
+- **Deterministic binary IPC (`MRN3`) & Scry projection**: `encode_binary` /
+  `decode_binary` with strict pre-allocation resource caps and `project_to_scry`
+  for structured graph projection.
+- **Reversible atom escaping & fail-closed decoding**: untrusted paths,
+  Unicode, quotes, newlines, and control characters round-trip without
+  ambiguity; duplicate attributes and inconsistent truncation counts are
+  rejected fail-closed.
 - **MSRV**: Rust 1.88 (edition 2024).
 - **Formal specification**: see [SPEC.md](SPEC.md).
 

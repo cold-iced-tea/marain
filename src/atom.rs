@@ -20,15 +20,27 @@ pub fn is_unquoted_file_atom_char(c: char) -> bool {
 }
 
 /// Returns true if `s` can be emitted verbatim as an unquoted atom.
+///
+/// Identifiers starting with `@` or `!` are always quoted to prevent
+/// `@`-prefix / directive-prefix leakage (Exp 18 target #2).
 #[inline]
 pub fn is_safe_unquoted_atom(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(is_unquoted_atom_char)
+    !s.is_empty()
+        && !s.starts_with('@')
+        && !s.starts_with('!')
+        && s.chars().all(is_unquoted_atom_char)
 }
 
 /// Returns true if `s` can be emitted verbatim as an unquoted file atom.
+///
+/// Identifiers starting with `@` or `!` are always quoted to prevent
+/// `@`-prefix / directive-prefix leakage (Exp 18 target #2).
 #[inline]
 pub fn is_safe_unquoted_file_atom(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(is_unquoted_file_atom_char)
+    !s.is_empty()
+        && !s.starts_with('@')
+        && !s.starts_with('!')
+        && s.chars().all(is_unquoted_file_atom_char)
 }
 
 /// Encode a string as a Marain atom (unquoted if safe, otherwise JSON-style quoted).
@@ -254,10 +266,11 @@ pub fn decode_quoted_prefix(input: &str, line: usize) -> Result<(String, &str), 
                     }
                 }
             }
-            c if c.is_control() => {
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
                 return Err(DecodeError::InvalidAtom {
                     line,
-                    message: "unescaped control character inside quoted atom".to_owned(),
+                    message: "unescaped control or line-separator character inside quoted atom"
+                        .to_owned(),
                 });
             }
             c => out.push(c),

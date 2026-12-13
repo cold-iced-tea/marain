@@ -1,7 +1,15 @@
-# Marain v0.2.1 Wire Grammar Specification
+# Marain v0.3 Wire Grammar Specification
 
 Marain is a line-oriented, strictly reversible, token-efficient wire grammar for
 structured agent tool responses across **Leyline**, **Summonr**, and **Scry**.
+v0.3 preserves full backward decoding for v0.2.1 and v0.1 frames while adding
+hash-pinned `@edit`/`@cutover`, CPG `role`/`taint`, diagrammatic `@ego` maps
+with `current-attention` next-hop cues, durability/confidence tiers, federated
+SCIP-style `@slice` frames, unified illocutionary `ASSERT`/`PETITION` (`?`)
+tags with strictly symbolic `@err` codes, deterministic binary IPC (`MRN3`),
+and Exp 18 explicit-framing emission (flattened `file:symbol` leaves, readable
+`exact`/`heuristic`/`dynamic`/`unknown` + `in`/`out` labels, quoted `@`/`!`
+leading atoms, and `encode_uid` hash-noise omission).
 
 ## Design Guarantees
 
