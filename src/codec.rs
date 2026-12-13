@@ -213,10 +213,7 @@ pub(crate) fn validate_frame(frame: &Frame) -> Result<(), EncodeError> {
         FrameBody::EgoMap(ego) => {
             if ego.max_hops == 0 || ego.max_hops > MAX_EGO_HOPS {
                 return Err(EncodeError::InvalidEgoHop {
-                    message: format!(
-                        "max_hops ({}) must be in 1..={MAX_EGO_HOPS}",
-                        ego.max_hops
-                    ),
+                    message: format!("max_hops ({}) must be in 1..={MAX_EGO_HOPS}", ego.max_hops),
                 });
             }
             check_enc_limit("ego.nodes", ego.nodes.len(), MAX_EGO_NODES)?;
@@ -689,7 +686,10 @@ fn encode_slice(out: &mut String, slice: &FederatedSlice) {
     out.push_str(slice.durability.as_str());
     out.push_str(" conf=");
     out.push_str(slice.confidence.as_str());
-    let _ = write!(out, " total={total} displayed={displayed} omitted={omitted}");
+    let _ = write!(
+        out,
+        " total={total} displayed={displayed} omitted={omitted}"
+    );
     for entry in &slice.entries {
         out.push_str("\n  ");
         write_federated_id(out, &entry.id);

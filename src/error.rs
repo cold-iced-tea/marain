@@ -54,7 +54,10 @@ impl fmt::Display for DecodeError {
                 "line {line}: invalid @src span (expected {expected_bytes} valid UTF-8 bytes)"
             ),
             Self::MissingHashPin { line, field } => {
-                write!(f, "line {line}: missing or empty required hash pin `{field}`")
+                write!(
+                    f,
+                    "line {line}: missing or empty required hash pin `{field}`"
+                )
             }
             Self::InvalidIllocution { line, raw } => {
                 write!(

@@ -58,7 +58,11 @@ impl Rng {
     }
 
     fn nonempty_hash(&mut self) -> String {
-        format!("{:08x}{:08x}", self.next_u64() as u32, self.next_u64() as u32)
+        format!(
+            "{:08x}{:08x}",
+            self.next_u64() as u32,
+            self.next_u64() as u32
+        )
     }
 
     fn nonempty_ident(&mut self) -> String {
@@ -522,9 +526,8 @@ fn seeded_10000_case_generative_roundtrip() {
         );
 
         // Substrate C: Deterministic binary IPC codec round-trip parity
-        let bin = encode_binary(&frame).unwrap_or_else(|e| {
-            panic!("case {case}: encode_binary failed: {e}\nframe={frame:#?}")
-        });
+        let bin = encode_binary(&frame)
+            .unwrap_or_else(|e| panic!("case {case}: encode_binary failed: {e}\nframe={frame:#?}"));
         let bin_decoded = decode_binary(&bin)
             .unwrap_or_else(|e| panic!("case {case}: decode_binary failed: {e}\nframe={frame:#?}"));
         assert_eq!(

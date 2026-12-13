@@ -168,8 +168,9 @@ impl CutoverState {
 pub fn is_valid_symbolic_error_code(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_ERROR_CODE_LEN
-        && s.bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.'))
+        && s.bytes().all(|b| {
+            b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.')
+        })
         && s.bytes().any(|b| b.is_ascii_uppercase())
 }
 

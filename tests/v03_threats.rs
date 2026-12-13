@@ -109,8 +109,7 @@ fn threat2_single_line_atom_and_delimiter_injection_neutralized() {
     assert_eq!(decode(&wire).unwrap(), frame);
 
     // Raw unescaped U+2028 inside a quoted atom must be rejected by decoder
-    let raw_u2028 =
-        "@ok/0.3 task=\"bad\u{2028}task\" updated=0 inv=[] quarantined=0 loop=ok(1)";
+    let raw_u2028 = "@ok/0.3 task=\"bad\u{2028}task\" updated=0 inv=[] quarantined=0 loop=ok(1)";
     assert!(matches!(
         decode(raw_u2028),
         Err(DecodeError::InvalidAtom { .. })

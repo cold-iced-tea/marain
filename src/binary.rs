@@ -155,12 +155,9 @@ impl<'a> Reader<'a> {
     }
 
     fn take_bytes(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
-        let end = self
-            .pos
-            .checked_add(n)
-            .ok_or(DecodeError::UnexpectedEof {
-                context: "reading binary slice",
-            })?;
+        let end = self.pos.checked_add(n).ok_or(DecodeError::UnexpectedEof {
+            context: "reading binary slice",
+        })?;
         if end > self.bytes.len() {
             return Err(DecodeError::UnexpectedEof {
                 context: "reading binary slice",
@@ -894,7 +891,10 @@ fn read_body(r: &mut Reader<'_>) -> Result<FrameBody, DecodeError> {
                 });
             }
             let new_body_hash = r.read_opt_str()?;
-            if new_body_hash.as_deref().is_some_and(|s| s.trim().is_empty()) {
+            if new_body_hash
+                .as_deref()
+                .is_some_and(|s| s.trim().is_empty())
+            {
                 return Err(DecodeError::MissingHashPin {
                     line: 0,
                     field: "new_body_hash",
