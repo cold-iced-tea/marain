@@ -1,0 +1,12 @@
+[package]
+name = "marain"
+version = "0.2.1"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "Reversible, token-efficient agent wire grammar (Marain v0.2.1) for Leyline, Summonr, and Scry"
+readme = "README.md"
+keywords = ["marain", "wire-protocol", "codec", "llm", "agents"]
+categories = ["encoding", "parser-implementations"]
+
+[dependencies]
