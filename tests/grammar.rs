@@ -14,6 +14,8 @@ fn header_variants_and_unverified_quarantine() {
             inv: vec!["c1".into(), "c,2".into(), "c[3]".into()],
             quarantined: None,
             loop_signal: LoopSignal::new("warn", 2),
+            illocution: None,
+            durability: None,
         },
         body: FrameBody::Empty,
         markers: vec![],
@@ -34,6 +36,8 @@ fn header_variants_and_unverified_quarantine() {
             inv: vec![],
             quarantined: Some(0),
             loop_signal: LoopSignal::new("ok", 1),
+            illocution: None,
+            durability: None,
         },
         body: FrameBody::Empty,
         markers: vec![],
@@ -94,6 +98,8 @@ fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
                 doc_hash: Some("feedface".into()),
                 match_kind: Some(MatchKind::Body),
                 quarantined: false,
+                durability: None,
+                confidence: None,
                 signature: Some("pub fn verify(&self, tok: &str) -> bool".into()),
                 imports: vec![
                     "use crate::crypto;".into(),
@@ -116,6 +122,8 @@ fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
                 doc_hash: None,
                 match_kind: Some(MatchKind::Signature),
                 quarantined: true,
+                durability: None,
+                confidence: None,
                 signature: Some("\"starts_with_quote\"".into()),
                 imports: vec![],
                 body_preview: Some(String::new()),
@@ -135,7 +143,7 @@ fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
 #[test]
 fn grouped_navigation_multiplicity_and_truncation() {
     let f = Frame {
-        header: Header::new("nav1"),
+        header: Header::v021("nav1"),
         body: FrameBody::Navigation(NavFrame {
             root: "src/auth.rs:verify".into(),
             groups: vec![
@@ -356,7 +364,7 @@ fn try_encode_validation_errors() {
 
     // Regression: uncapped group (omitted == 0) with total_units != displayed_units
     let uncapped_mismatch = Frame {
-        header: Header::new("e3"),
+        header: Header::v021("e3"),
         body: FrameBody::Navigation(NavFrame {
             root: "a.rs:f".into(),
             groups: vec![EdgeGroup {
