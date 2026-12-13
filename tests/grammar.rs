@@ -16,6 +16,7 @@ fn header_variants_and_unverified_quarantine() {
             loop_signal: LoopSignal::new("warn", 2),
             illocution: None,
             durability: None,
+            wager: None,
         },
         body: FrameBody::Empty,
         markers: vec![],
@@ -38,6 +39,7 @@ fn header_variants_and_unverified_quarantine() {
             loop_signal: LoopSignal::new("ok", 1),
             illocution: None,
             durability: None,
+            wager: None,
         },
         body: FrameBody::Empty,
         markers: vec![],
@@ -83,8 +85,10 @@ fn atom_escaping_and_surrogate_pairs() {
 
 #[test]
 fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
+    let mut header = Header::new("r7");
+    header.quarantined = Some(1);
     let f = Frame {
-        header: Header::new("r7"),
+        header,
         body: FrameBody::Symbols(vec![
             SymbolRecord {
                 is_primary: true,
@@ -142,8 +146,10 @@ fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
 
 #[test]
 fn grouped_navigation_multiplicity_and_truncation() {
+    let mut header = Header::v021("nav1");
+    header.quarantined = Some(1);
     let f = Frame {
-        header: Header::v021("nav1"),
+        header,
         body: FrameBody::Navigation(NavFrame {
             root: "src/auth.rs:verify".into(),
             groups: vec![
@@ -226,8 +232,10 @@ fn grouped_navigation_multiplicity_and_truncation() {
 
 #[test]
 fn not_found_body_and_trailing_quarantine() {
+    let mut header = Header::new("miss1");
+    header.quarantined = Some(1);
     let f = Frame {
-        header: Header::new("miss1"),
+        header,
         body: FrameBody::NotFound {
             do_not_infer: true,
             query: "x\"\n@src".into(),

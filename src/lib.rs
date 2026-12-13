@@ -53,12 +53,19 @@ pub mod scry;
 
 pub use atom::{decode_atom, encode_atom};
 pub use binary::{BINARY_MAGIC, BINARY_VERSION, decode_binary, encode_binary};
-pub use codec::{decode, encode, encode_uid, try_encode};
-pub use error::{DecodeError, EncodeError};
-pub use model::{
-    AttentionCue, Confidence, CpgRole, CutoverState, Direction, Durability, EdgeGroup, EdgeUnit,
-    EditFrame, EgoEdge, EgoMap, EgoNode, FederatedId, FederatedSlice, Frame, FrameBody, Header,
-    Illocution, LoopSignal, Marker, MatchKind, NavEdge, NavFrame, PROTOCOL_VERSION, Provenance,
-    SliceEntry, StagedCutover, SymbolRecord, SymbolicError, is_valid_symbolic_error_code,
+pub use codec::{
+    decode, decode_aspect_line, decode_foil_line, decode_orth, decode_strain_line,
+    decode_tremor_line, encode, encode_aspect_compact, encode_foil_line, encode_orth,
+    encode_strain_line, encode_tremor_line, encode_uid, fit_aspect_budget, format_canonical_float,
+    try_encode,
 };
-pub use scry::{ScryPrimitive, ScryProjection, project_to_scry};
+pub use error::{DecodeError, E_ORTH_VIOLATION, EncodeError};
+pub use model::{
+    AspectDigest, AttentionCue, Confidence, CpgRole, CutoverState, Direction, Durability,
+    EdgeGroup, EdgeUnit, EditFrame, EgoEdge, EgoMap, EgoNode, FederatedId, FederatedSlice, Foil,
+    Frame, FrameBody, Header, Hearsay, Illocution, LoopSignal, Marker, MatchKind, NavEdge,
+    NavFrame, PROTOCOL_VERSION, Provenance, SliceEntry, StagedCutover, Strain, StrainTrend,
+    SymbolRecord, SymbolicError, Tally, TallyKind, Tremor, TremorKind, is_valid_loop_action,
+    is_valid_symbolic_error_code, is_valid_tally_digest,
+};
+pub use scry::{ScryPrimitive, ScryProjection, project_to_scry, try_project_to_scry};

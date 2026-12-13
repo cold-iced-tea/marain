@@ -1,14 +1,150 @@
-use crate::limits::MAX_ERROR_CODE_LEN;
+use crate::limits::{MAX_ERROR_CODE_LEN, MAX_TALLY_DIGEST_LEN, MIN_TALLY_DIGEST_HEX};
 
 /// Current Marain wire protocol version emitted by default.
 pub const PROTOCOL_VERSION: &str = "0.3";
 
 /// A complete Marain wire frame (v0.3 canonical semantic IR, backward-compatible with v0.2.1).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     pub header: Header,
     pub body: FrameBody,
     pub markers: Vec<Marker>,
+}
+
+impl Frame {
+    /// Returns true when the frame represents an explicit `UNKNOWN` / abstain / quarantined /
+    /// unsearched / stale / suspended / unfathomed response (zero-wager invariant: Pitch #5 Threat 4).
+    pub fn is_unknown_abstain(&self) -> bool {
+        if self.header.quarantined.is_some_and(|q| q > 0) {
+            return true;
+        }
+        if self.header.illocution == Some(Illocution::Petition) {
+            return true;
+        }
+        if self.markers.iter().any(|m| {
+            matches!(
+                m,
+                Marker::Unknown { .. }
+                    | Marker::Unsearched { .. }
+                    | Marker::Quarantined { .. }
+                    | Marker::Stale { .. }
+                    | Marker::Suspended { .. }
+                    | Marker::Hearsay(_)
+            )
+        }) {
+            return true;
+        }
+        match &self.body {
+            FrameBody::Error(err) => {
+                err.illocution == Illocution::Petition
+                    || matches!(
+                        err.code.as_str(),
+                        "UNKNOWN"
+                            | "E_UNKNOWN"
+                            | "E_ABSTAIN"
+                            | "E_UNFATHOMED"
+                            | "E_QUARANTINED"
+                            | "E_STALE"
+                            | "E_SUSPENDED"
+                            | "E_NOT_FOUND"
+                            | "E_UNSEARCHED"
+                    )
+            }
+            FrameBody::Symbols(syms) => syms
+                .iter()
+                .any(|s| s.quarantined || s.confidence == Some(Confidence::Unknown)),
+            FrameBody::Navigation(nav) => nav
+                .groups
+                .iter()
+                .any(|g| g.provenance == Provenance::Unknown),
+            FrameBody::NotFound { .. } => true,
+            FrameBody::EgoMap(ego) => {
+                ego.nodes
+                    .iter()
+                    .any(|n| n.confidence == Some(Confidence::Unknown))
+                    || ego
+                        .edges
+                        .iter()
+                        .any(|e| e.provenance == Provenance::Unknown)
+            }
+            FrameBody::Slice(slice) => {
+                slice.confidence == Confidence::Unknown
+                    || slice
+                        .entries
+                        .iter()
+                        .any(|e| e.confidence == Confidence::Unknown)
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns true when `header.illocution` contradicts `FrameBody::Error.illocution`
+    /// (Threat 3 strict ASSERT vs PETITION separation).
+    pub fn has_illocution_contradiction(&self) -> bool {
+        matches!(
+            (self.header.illocution, &self.body),
+            (Some(hdr), FrameBody::Error(err)) if hdr != err.illocution
+        )
+    }
+
+    /// Minimum number of distinct quarantined symbols/markers present in the frame.
+    ///
+    /// A frame with quarantined evidence must never claim `header.quarantined == Some(n)`
+    /// with `n < self.min_quarantined_count()`.
+    pub fn min_quarantined_count(&self) -> u64 {
+        use std::borrow::Cow;
+        use std::collections::HashSet;
+
+        let mut symbol_keys: HashSet<(&str, Option<&str>)> = HashSet::new();
+        let mut symbol_wire_ids: HashSet<Cow<'_, str>> = HashSet::new();
+        if let FrameBody::Symbols(syms) = &self.body {
+            for s in syms {
+                if s.quarantined {
+                    symbol_keys.insert((s.file.as_str(), s.symbol.as_deref()));
+                    let wire = match &s.symbol {
+                        Some(sym) => Cow::Owned(format!("{}:{sym}", s.file)),
+                        None => Cow::Borrowed(s.file.as_str()),
+                    };
+                    symbol_wire_ids.insert(wire);
+                }
+            }
+        }
+        let mut extra_markers: HashSet<&str> = HashSet::new();
+        for m in &self.markers {
+            if let Marker::Quarantined { sym, .. } = m
+                && !symbol_wire_ids.contains(sym.as_str())
+            {
+                extra_markers.insert(sym.as_str());
+            }
+        }
+        (symbol_keys.len() + extra_markers.len()) as u64
+    }
+
+    /// Returns true when the frame carries any quarantined symbol or `@quarantined` marker.
+    ///
+    /// A frame with quarantined evidence must never claim `header.quarantined == Some(0)`.
+    pub fn has_quarantined_evidence(&self) -> bool {
+        self.min_quarantined_count() > 0
+    }
+
+    /// Effective calibrated confidence stake (`wager`) in `[0.0, 1.0]`.
+    ///
+    /// Always returns `0.0` when omitted or when the frame represents `UNKNOWN` / abstain.
+    pub fn effective_wager(&self) -> f64 {
+        if self.is_unknown_abstain() {
+            return 0.0;
+        }
+        match self.header.wager {
+            Some(w) if w.is_finite() && (0.0..=1.0).contains(&w) => {
+                if w == 0.0 {
+                    0.0
+                } else {
+                    w
+                }
+            }
+            _ => 0.0,
+        }
+    }
 }
 
 /// Unified illocutionary act tag (`ASSERT` vs `PETITION` / `?`).
@@ -161,6 +297,14 @@ impl CutoverState {
     }
 }
 
+/// Returns true iff `s` is a closed symbolic `loop_signal.action` token.
+///
+/// Allowed values: `"ok"`, `"warn"`, `"halt"`, `"stop"` (forbids empty strings
+/// and arbitrary natural-language prose).
+pub fn is_valid_loop_action(s: &str) -> bool {
+    matches!(s, "ok" | "warn" | "halt" | "stop")
+}
+
 /// Returns true iff `s` is a strictly symbolic error code (zero natural-language phrases).
 ///
 /// Allowed characters: ASCII uppercase `A-Z`, digits `0-9`, `_`, `-`, `.`; must contain
@@ -174,8 +318,256 @@ pub fn is_valid_symbolic_error_code(s: &str) -> bool {
         && s.bytes().any(|b| b.is_ascii_uppercase())
 }
 
-/// Frame envelope header (`@ok[/<version>] task=... updated=... inv=[...] quarantined=... loop=... [act=...] [dur=...]`).
+/// Returns true iff `s` is a valid cryptographic digest for `@tally` / `@foil`.
+///
+/// Requires an explicit allowlisted algorithm prefix (`sha256:`, `blake3:`, or `sha512:`)
+/// followed by an even number of lowercase ASCII hex digits (`>= MIN_TALLY_DIGEST_HEX` (16),
+/// up to 64 hex for `sha256`/`blake3` or 128 hex for `sha512`), with total length
+/// `<= MAX_TALLY_DIGEST_LEN` (135). Rejects unallowlisted prefixes (`none:`, `hearsay:`,
+/// etc.), bare unprefixed hex strings, odd-length hex, uppercase/mixed-case hex, empty
+/// strings, whitespace, and natural-language prose (Pitch #3 Threat 1; aligned with Scry
+/// `is_valid_crypto_digest`).
+pub fn is_valid_tally_digest(s: &str) -> bool {
+    if s.is_empty() || s.len() > MAX_TALLY_DIGEST_LEN {
+        return false;
+    }
+    let Some((alg, hex_part)) = s.split_once(':') else {
+        return false;
+    };
+    let max_hex = match alg {
+        "sha256" | "blake3" => 64,
+        "sha512" => 128,
+        _ => return false,
+    };
+    hex_part.len() >= MIN_TALLY_DIGEST_HEX
+        && hex_part.len() <= max_hex
+        && hex_part.len().is_multiple_of(2)
+        && hex_part
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Validate a Threat 4 `@edit`/`@cutover` cryptographic hash pin.
+///
+/// Accepts either a prefixed `alg:hex` digest (`is_valid_tally_digest`) or a
+/// raw lowercase even-length hex digest of 8..=128 ASCII hex digits, rejecting
+/// short 4-char prose words and natural-language text.
+pub fn is_valid_hash_pin(s: &str) -> bool {
+    if is_valid_tally_digest(s) {
+        return true;
+    }
+    (8..=128).contains(&s.len())
+        && s.len().is_multiple_of(2)
+        && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Validate a canonical Marain protocol version token (`major.minor` or `major.minor.patch`).
+pub fn is_valid_version_token(s: &str) -> bool {
+    if s.is_empty() || s.len() > 32 {
+        return false;
+    }
+    let mut count = 0usize;
+    for part in s.split('.') {
+        count += 1;
+        if count > 3 || part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if part.len() > 1 && part.starts_with('0') {
+            return false;
+        }
+    }
+    (2..=3).contains(&count)
+}
+
+/// Primary evidence source kind for a hash-pinned [`Tally`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TallyKind {
+    /// Leyline symbol/file BLAKE3 hash pin (`leyline_hash`).
+    LeylineHash,
+    /// Signed graveyard epitaph receipt (`signed_epitaph`).
+    SignedEpitaph,
+    /// Deterministic read-only tool receipt (`tool_receipt`).
+    ToolReceipt,
+}
+
+impl TallyKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LeylineHash => "leyline_hash",
+            Self::SignedEpitaph => "signed_epitaph",
+            Self::ToolReceipt => "tool_receipt",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "leyline_hash" => Some(Self::LeylineHash),
+            "signed_epitaph" => Some(Self::SignedEpitaph),
+            "tool_receipt" => Some(Self::ToolReceipt),
+            _ => None,
+        }
+    }
+}
+
+/// Compact deterministic structural surface digest (`@aspect`, <= 150 B budget).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AspectDigest {
+    /// Changed symbol sigils (canonical short IDs/kinds).
+    pub sigils: Vec<String>,
+    /// CPG taint edge tags (`source`/`transform`/`guard`/`sink` or taint label IDs).
+    pub taint: Vec<String>,
+    /// Deterministic BLAKE3 truncated AST motif hashes.
+    pub motifs: Vec<String>,
+    /// Explicit truncation marker when entries were truncated to fit the compact cap.
+    pub truncated: bool,
+}
+
+/// Inline hash-pinned primary evidence construct (`@tally`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tally {
+    pub tally_id: String,
+    pub kind: TallyKind,
+    pub subject: String,
+    pub digest: String,
+    pub tool: Option<String>,
+    pub run_id: Option<String>,
+}
+
+/// Explicit epistemic marker for secondary unpinned prose claims (`@hearsay`).
+///
+/// Structurally distinct from [`Tally`]: a `Hearsay` claim carries no verified
+/// cryptographic digest and can never be encoded or laundered as a `@tally`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hearsay {
+    pub subject: String,
+    pub claim: String,
+    pub source: Option<String>,
+}
+
+/// Aviation FOQA near-miss precursor tag on a passing run (`@tremor`, Pitch #4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TremorKind {
+    /// Used mana >= configured ceiling threshold (e.g. 85%).
+    ManaNearCeiling,
+    /// Repeated parse/schema retries before succeeding.
+    RetryPressure,
+    /// Intermediate abstain/fallback recovery before passing.
+    RecoveredAbstain,
+    /// Narrow Advocate vs Skeptic inquest tally margin or high hearsay-struck ratio.
+    CloseInquestSplit,
+    /// Output-token surprisal variance exceeded configured threshold.
+    SurprisalVariance,
+}
+
+impl TremorKind {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ManaNearCeiling => "mana_near_ceiling",
+            Self::RetryPressure => "retry_pressure",
+            Self::RecoveredAbstain => "recovered_abstain",
+            Self::CloseInquestSplit => "close_inquest_split",
+            Self::SurprisalVariance => "surprisal_variance",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "mana_near_ceiling" => Some(Self::ManaNearCeiling),
+            "retry_pressure" => Some(Self::RetryPressure),
+            "recovered_abstain" => Some(Self::RecoveredAbstain),
+            "close_inquest_split" => Some(Self::CloseInquestSplit),
+            "surprisal_variance" => Some(Self::SurprisalVariance),
+            _ => None,
+        }
+    }
+}
+
+/// Near-miss precursor telemetry record (`@tremor`) on a passing run (Pitch #4).
+///
+/// Supports optional per-model/provider baseline `mu_0` (`baseline`) so rolling
+/// `strain` can center observables via `(value - baseline).max(0.0)` (Exp 20 guard).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tremor {
+    pub kind: TremorKind,
+    pub subject: String,
+    pub value: f64,
+    pub aspect_digest: Option<String>,
+    pub run_id: Option<String>,
+    pub model: Option<String>,
+    pub baseline: Option<f64>,
+}
+
+impl Tremor {
+    /// Baseline-centered observable `(value - mu_0).max(0.0)` (Exp 20 guard).
+    pub fn centered_value(&self) -> f64 {
+        let mu0 = self.baseline.unwrap_or(0.0);
+        if !self.value.is_finite() || !mu0.is_finite() {
+            return 0.0;
+        }
+        let diff = self.value - mu0;
+        if !diff.is_finite() {
+            return if diff.is_sign_positive() {
+                f64::MAX
+            } else {
+                0.0
+            };
+        }
+        diff.max(0.0)
+    }
+}
+
+/// Direction of rolling precursor stress (`@strain`, Pitch #4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StrainTrend {
+    Rising,
+    Steady,
+    Cooling,
+}
+
+impl StrainTrend {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rising => "rising",
+            Self::Steady => "steady",
+            Self::Cooling => "cooling",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "rising" => Some(Self::Rising),
+            "steady" => Some(Self::Steady),
+            "cooling" => Some(Self::Cooling),
+            _ => None,
+        }
+    }
+}
+
+/// Rolling precursor stress score (`@strain`) bound to an `aspect` / symbol (Pitch #4).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Strain {
+    pub subject: String,
+    /// Rolling strain score strictly in `[0.0, 1.0]`.
+    pub score: f64,
+    pub trend: StrainTrend,
+    pub window: u32,
+    pub tremor_count: u32,
+    pub top_kind: Option<TremorKind>,
+}
+
+/// AST-forged synthetic defect mutant carrying unforgeable simulation marker `@foil sim=true` (Pitch #7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foil {
+    pub foil_id: String,
+    /// Mandatory simulation isolation flag — MUST always be `true` (Pitch #7 Threat 4).
+    pub sim: bool,
+    pub target_symbol: String,
+    pub mutation_kind: String,
+    pub digest: String,
+}
+
+/// Frame envelope header (`@ok[/<version>] task=... updated=... inv=[...] quarantined=... loop=... [act=...] [dur=...] [wager=...]`).
+#[derive(Debug, Clone, PartialEq)]
 pub struct Header {
     /// Optional wire version tag (e.g. `Some("0.3")` or `Some("0.2.1")`).
     pub version: Option<String>,
@@ -193,6 +585,9 @@ pub struct Header {
     pub illocution: Option<Illocution>,
     /// Optional v0.3 durability tier (`volatile`, `normal`, `durable`).
     pub durability: Option<Durability>,
+    /// Optional calibrated confidence stake (`wager`) in `[0.0, 1.0]` (Pitch #5).
+    /// `None` or `Some(0.0)` represents zero-wager (`UNKNOWN` / abstain is always zero-cost).
+    pub wager: Option<f64>,
 }
 
 impl Header {
@@ -207,6 +602,7 @@ impl Header {
             loop_signal: LoopSignal::new("ok", 1),
             illocution: None,
             durability: None,
+            wager: None,
         }
     }
 
@@ -221,6 +617,7 @@ impl Header {
             loop_signal: LoopSignal::new("ok", 1),
             illocution: None,
             durability: None,
+            wager: None,
         }
     }
 
@@ -234,6 +631,20 @@ impl Header {
     pub fn with_durability(mut self, durability: Durability) -> Self {
         self.durability = Some(durability);
         self
+    }
+
+    /// Builder helper to set the calibrated confidence stake (`wager` in `[0.0, 1.0]`).
+    pub fn with_wager(mut self, wager: f64) -> Self {
+        self.wager = Some(wager);
+        self
+    }
+
+    /// Effective durability tier, defaulting omitted `dur=` to `Durability::Durable`.
+    pub const fn effective_durability(&self) -> Durability {
+        match self.durability {
+            Some(d) => d,
+            None => Durability::Durable,
+        }
     }
 }
 
@@ -254,7 +665,7 @@ impl LoopSignal {
 }
 
 /// Primary payload of a Marain frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum FrameBody {
     /// Empty body (e.g. markers-only response).
@@ -275,6 +686,10 @@ pub enum FrameBody {
     Slice(FederatedSlice),
     /// Strictly symbolic illocutionary error frame (`@err`).
     Error(SymbolicError),
+    /// Compact deterministic structural surface digest (`@aspect`, <= 150 B).
+    Aspect(AspectDigest),
+    /// Rolling precursor stress score (`@strain`, Pitch #4).
+    Strain(Strain),
 }
 
 /// Hash-pinned bidirectional edit frame (`@edit`).
@@ -310,6 +725,8 @@ pub struct EgoMap {
     pub nodes: Vec<EgoNode>,
     pub edges: Vec<EgoEdge>,
     pub next_hops: Vec<AttentionCue>,
+    /// Count of peer nodes omitted by a peer cap (`omitted_peers=N` on wire when `> 0`, omitted when `0`).
+    pub omitted_peers: usize,
 }
 
 /// A node inside an [`EgoMap`].
@@ -320,6 +737,24 @@ pub struct EgoNode {
     pub role: Option<CpgRole>,
     pub durability: Option<Durability>,
     pub confidence: Option<Confidence>,
+}
+
+impl EgoNode {
+    /// Effective durability tier, defaulting omitted `dur=` to `Durability::Durable`.
+    pub const fn effective_durability(&self) -> Durability {
+        match self.durability {
+            Some(d) => d,
+            None => Durability::Durable,
+        }
+    }
+
+    /// Effective confidence tier, defaulting omitted `conf=` to `Confidence::Exact`.
+    pub const fn effective_confidence(&self) -> Confidence {
+        match self.confidence {
+            Some(c) => c,
+            None => Confidence::Exact,
+        }
+    }
 }
 
 /// A directed edge inside an [`EgoMap`].
@@ -491,6 +926,22 @@ impl SymbolRecord {
             ..Self::default()
         }
     }
+
+    /// Effective durability tier, defaulting omitted `dur=` to `Durability::Durable`.
+    pub const fn effective_durability(&self) -> Durability {
+        match self.durability {
+            Some(d) => d,
+            None => Durability::Durable,
+        }
+    }
+
+    /// Effective confidence tier, defaulting omitted `conf=` to `Confidence::Exact`.
+    pub const fn effective_confidence(&self) -> Confidence {
+        match self.confidence {
+            Some(c) => c,
+            None => Confidence::Exact,
+        }
+    }
 }
 
 /// Rooted grouped navigation payload (`deps`).
@@ -501,7 +952,7 @@ pub struct NavFrame {
 }
 
 /// Evidential provenance prefix for an edge group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Provenance {
     /// `=` statically exact
     StaticExact,
@@ -547,7 +998,7 @@ impl Provenance {
 }
 
 /// Edge direction relative to the root symbol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {
     /// `<-` incoming edges (e.g. callers, tests covering root)
     In,
@@ -593,7 +1044,7 @@ impl Direction {
 }
 
 /// Unit label for edge multiplicity totals.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EdgeUnit {
     /// Static call/reference sites (`sites`).
     Sites,
@@ -684,7 +1135,7 @@ impl NavEdge {
 }
 
 /// Explicit epistemic, quarantine, and freeze markers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Marker {
     /// `@none scope=<scope> [dir=<in|out>] [kind=<kind>]` — target exists, no qualifying links.
@@ -715,4 +1166,337 @@ pub enum Marker {
     Stale { sym: String, reason: Option<String> },
     /// `!suspended sym=<sym> [reason=<reason>]` — recoverable parse freeze (`DIRTY_SUSPENDED`).
     Suspended { sym: String, reason: Option<String> },
+    /// `@tally id=... kind=... subject=... digest=... [tool=...] [run_id=...]` — hash-pinned primary evidence.
+    Tally(Tally),
+    /// `@hearsay epistemic=hearsay subject=... claim=... [source=...]` — unpinned secondary prose claim.
+    Hearsay(Hearsay),
+    /// `@tremor kind=... subject=... value=... [aspect=...] [run_id=...] [model=...] [baseline=...]` — FOQA near-miss precursor tag on a passing run.
+    Tremor(Tremor),
+    /// `@foil id=... sim=true target=... kind=... digest=...` — AST-forged synthetic defect mutant carrying unforgeable simulation marker.
+    Foil(Foil),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whet_r30_has_quarantined_evidence_false_when_empty() {
+        // Kills foil-marain-775a40f7 (`self.min_quarantined_count() > 0` -> `>= 0`).
+        let clean = Frame {
+            header: Header::new("r30-clean"),
+            body: FrameBody::Empty,
+            markers: vec![],
+        };
+        assert_eq!(clean.min_quarantined_count(), 0);
+        assert!(
+            !clean.has_quarantined_evidence(),
+            "frame with zero quarantined symbols/markers must report has_quarantined_evidence == false"
+        );
+
+        let quarantined = Frame {
+            header: Header::new("r30-q"),
+            body: FrameBody::Empty,
+            markers: vec![Marker::Quarantined {
+                sym: "src/lib.rs:q".into(),
+                sig_hash: None,
+                body_hash: None,
+            }],
+        };
+        assert_eq!(quarantined.min_quarantined_count(), 1);
+        assert!(quarantined.has_quarantined_evidence());
+    }
+
+    #[test]
+    fn whet_r32_symbols_clean_confidence_not_unknown_abstain() {
+        // Kills foil-marain-b52ecd7c (`s.confidence == Some(Confidence::Unknown)` -> `!=`).
+        let mut exact_sym = SymbolRecord::new("src/lib.rs", Some("foo".into()), "function", 1, 5);
+        exact_sym.confidence = Some(Confidence::Exact);
+        let exact_frame = Frame {
+            header: Header::new("r32-exact-sym"),
+            body: FrameBody::Symbols(vec![exact_sym]),
+            markers: vec![],
+        };
+        assert!(
+            !exact_frame.is_unknown_abstain(),
+            "non-quarantined symbol with Confidence::Exact must not be unknown_abstain"
+        );
+
+        let none_sym = SymbolRecord::new("src/lib.rs", Some("bar".into()), "function", 1, 5);
+        let none_frame = Frame {
+            header: Header::new("r32-none-sym"),
+            body: FrameBody::Symbols(vec![none_sym]),
+            markers: vec![],
+        };
+        assert!(
+            !none_frame.is_unknown_abstain(),
+            "non-quarantined symbol with confidence=None must not be unknown_abstain"
+        );
+
+        let mut unknown_sym = SymbolRecord::new("src/lib.rs", Some("baz".into()), "function", 1, 5);
+        unknown_sym.confidence = Some(Confidence::Unknown);
+        let unknown_frame = Frame {
+            header: Header::new("r32-unknown-sym"),
+            body: FrameBody::Symbols(vec![unknown_sym]),
+            markers: vec![],
+        };
+        assert!(
+            unknown_frame.is_unknown_abstain(),
+            "symbol with Confidence::Unknown must be unknown_abstain"
+        );
+    }
+
+    #[test]
+    fn whet_r34_is_unknown_abstain_nav_ego_slice_boundaries() {
+        // Kills foil-marain-0a76bacf (`g.provenance == Provenance::Unknown` -> `!=`).
+        let nav_exact = Frame {
+            header: Header::new("r34-nav-exact"),
+            body: FrameBody::Navigation(NavFrame {
+                root: "src/lib.rs:f".into(),
+                groups: vec![EdgeGroup {
+                    provenance: Provenance::StaticExact,
+                    direction: Direction::Out,
+                    kind: "calls".into(),
+                    unit: EdgeUnit::Sites,
+                    total_peers: 0,
+                    total_units: 0,
+                    entries: vec![],
+                }],
+            }),
+            markers: vec![],
+        };
+        assert!(!nav_exact.is_unknown_abstain());
+
+        let nav_unknown = Frame {
+            header: Header::new("r34-nav-unknown"),
+            body: FrameBody::Navigation(NavFrame {
+                root: "src/lib.rs:f".into(),
+                groups: vec![EdgeGroup {
+                    provenance: Provenance::Unknown,
+                    direction: Direction::Out,
+                    kind: "calls".into(),
+                    unit: EdgeUnit::Sites,
+                    total_peers: 0,
+                    total_units: 0,
+                    entries: vec![],
+                }],
+            }),
+            markers: vec![],
+        };
+        assert!(nav_unknown.is_unknown_abstain());
+
+        // Kills foil-marain-23a625d2 (node confidence) & foil-marain-7ccaf69a (edge provenance).
+        let ego_clean = Frame {
+            header: Header::new("r34-ego-clean"),
+            body: FrameBody::EgoMap(EgoMap {
+                focus: "src/lib.rs:f".into(),
+                max_hops: 1,
+                nodes: vec![EgoNode {
+                    id: "src/lib.rs:g".into(),
+                    hop: 1,
+                    role: None,
+                    durability: None,
+                    confidence: Some(Confidence::Exact),
+                }],
+                edges: vec![EgoEdge {
+                    from: "src/lib.rs:f".into(),
+                    to: "src/lib.rs:g".into(),
+                    kind: "calls".into(),
+                    provenance: Provenance::StaticExact,
+                    role: None,
+                    taint: vec![],
+                }],
+                next_hops: vec![],
+                omitted_peers: 0,
+            }),
+            markers: vec![],
+        };
+        assert!(!ego_clean.is_unknown_abstain());
+
+        let ego_unknown_node = Frame {
+            header: Header::new("r34-ego-unk-node"),
+            body: FrameBody::EgoMap(EgoMap {
+                focus: "src/lib.rs:f".into(),
+                max_hops: 1,
+                nodes: vec![EgoNode {
+                    id: "src/lib.rs:g".into(),
+                    hop: 1,
+                    role: None,
+                    durability: None,
+                    confidence: Some(Confidence::Unknown),
+                }],
+                edges: vec![],
+                next_hops: vec![],
+                omitted_peers: 0,
+            }),
+            markers: vec![],
+        };
+        assert!(ego_unknown_node.is_unknown_abstain());
+
+        let ego_unknown_edge = Frame {
+            header: Header::new("r34-ego-unk-edge"),
+            body: FrameBody::EgoMap(EgoMap {
+                focus: "src/lib.rs:f".into(),
+                max_hops: 1,
+                nodes: vec![],
+                edges: vec![EgoEdge {
+                    from: "src/lib.rs:f".into(),
+                    to: "src/lib.rs:g".into(),
+                    kind: "calls".into(),
+                    provenance: Provenance::Unknown,
+                    role: None,
+                    taint: vec![],
+                }],
+                next_hops: vec![],
+                omitted_peers: 0,
+            }),
+            markers: vec![],
+        };
+        assert!(ego_unknown_edge.is_unknown_abstain());
+
+        // Kills foil-marain-abcafd3b (`slice.confidence == Confidence::Unknown` -> `!=`).
+        let slice_exact = Frame {
+            header: Header::new("r34-slice-exact"),
+            body: FrameBody::Slice(FederatedSlice {
+                slice_id: "s1".into(),
+                durability: Durability::Durable,
+                confidence: Confidence::Exact,
+                total_items: 0,
+                entries: vec![],
+            }),
+            markers: vec![],
+        };
+        assert!(!slice_exact.is_unknown_abstain());
+
+        let slice_unknown = Frame {
+            header: Header::new("r34-slice-unknown"),
+            body: FrameBody::Slice(FederatedSlice {
+                slice_id: "s1".into(),
+                durability: Durability::Durable,
+                confidence: Confidence::Unknown,
+                total_items: 0,
+                entries: vec![],
+            }),
+            markers: vec![],
+        };
+        assert!(slice_unknown.is_unknown_abstain());
+    }
+
+    #[test]
+    fn whet_r37_slice_entry_unknown_illocution_contradiction_and_wager_range() {
+        // Kills foil-marain-f427aefe (`e.confidence == Confidence::Unknown` -> `!=`).
+        let slice_entry_exact = Frame {
+            header: Header::new("r37-slice-entry-exact"),
+            body: FrameBody::Slice(FederatedSlice {
+                slice_id: "s1".into(),
+                durability: Durability::Durable,
+                confidence: Confidence::Exact,
+                total_items: 1,
+                entries: vec![SliceEntry {
+                    id: FederatedId::new("repo", "pkg", "src/lib.rs", "f"),
+                    kind: "fn".into(),
+                    confidence: Confidence::Exact,
+                    role: None,
+                }],
+            }),
+            markers: vec![],
+        };
+        assert!(!slice_entry_exact.is_unknown_abstain());
+
+        let slice_entry_unknown = Frame {
+            header: Header::new("r37-slice-entry-unknown"),
+            body: FrameBody::Slice(FederatedSlice {
+                slice_id: "s1".into(),
+                durability: Durability::Durable,
+                confidence: Confidence::Exact,
+                total_items: 1,
+                entries: vec![SliceEntry {
+                    id: FederatedId::new("repo", "pkg", "src/lib.rs", "f"),
+                    kind: "fn".into(),
+                    confidence: Confidence::Unknown,
+                    role: None,
+                }],
+            }),
+            markers: vec![],
+        };
+        assert!(slice_entry_unknown.is_unknown_abstain());
+
+        // Kills foil-marain-4a8c7dce (`hdr != err.illocution` -> `hdr == err.illocution`).
+        let mut hdr_matching = Header::new("r37-err-match");
+        hdr_matching.illocution = Some(Illocution::Petition);
+        let err_matching = Frame {
+            header: hdr_matching,
+            body: FrameBody::Error(SymbolicError {
+                illocution: Illocution::Petition,
+                code: "E_TEST".into(),
+                subject: None,
+                retryable: false,
+            }),
+            markers: vec![],
+        };
+        assert!(!err_matching.has_illocution_contradiction());
+
+        let mut hdr_contradict = Header::new("r37-err-contradict");
+        hdr_contradict.illocution = Some(Illocution::Assert);
+        let err_contradict = Frame {
+            header: hdr_contradict,
+            body: FrameBody::Error(SymbolicError {
+                illocution: Illocution::Petition,
+                code: "E_TEST".into(),
+                subject: None,
+                retryable: false,
+            }),
+            markers: vec![],
+        };
+        assert!(err_contradict.has_illocution_contradiction());
+
+        // Kills foil-marain-a517b517 (`w.is_finite() && (0.0..=1.0).contains(&w)` -> `||`).
+        let mut hdr_over = Header::new("r37-wager-over");
+        hdr_over.wager = Some(1.5);
+        let frame_over = Frame {
+            header: hdr_over,
+            body: FrameBody::Symbols(vec![]),
+            markers: vec![],
+        };
+        assert_eq!(frame_over.effective_wager(), 0.0);
+
+        let mut hdr_valid = Header::new("r37-wager-valid");
+        hdr_valid.wager = Some(0.75);
+        let frame_valid = Frame {
+            header: hdr_valid,
+            body: FrameBody::Symbols(vec![]),
+            markers: vec![],
+        };
+        assert_eq!(frame_valid.effective_wager(), 0.75);
+    }
+
+    #[test]
+    fn whet_r38_symbolic_error_digest_and_version_boundaries() {
+        // Kills foil-marain-67498573 (`s.len() <= MAX_ERROR_CODE_LEN` -> `<`)
+        // and foil-marain-63c21318 (`is_ascii_uppercase() || is_ascii_digit()` -> `&&`).
+        let exact_max_err = "E".repeat(MAX_ERROR_CODE_LEN);
+        assert!(is_valid_symbolic_error_code(&exact_max_err));
+        assert!(is_valid_symbolic_error_code("E_OK_01"));
+        assert!(!is_valid_symbolic_error_code(
+            &"E".repeat(MAX_ERROR_CODE_LEN + 1)
+        ));
+
+        // Kills foil-marain-2850bc1d (`s.len() > MAX_TALLY_DIGEST_LEN` -> `>=`),
+        // foil-marain-0dced842 (`hex_part.len() >= MIN_TALLY_DIGEST_HEX` -> `>`),
+        // and foil-marain-3c44177d (`hex_part.len() <= max_hex` -> `<`).
+        let min_sha256 = format!("sha256:{}", "a".repeat(MIN_TALLY_DIGEST_HEX));
+        assert!(is_valid_tally_digest(&min_sha256));
+        let max_sha256 = format!("sha256:{}", "b".repeat(64));
+        assert!(is_valid_tally_digest(&max_sha256));
+        let max_sha512 = format!("sha512:{}", "c".repeat(128));
+        assert_eq!(max_sha512.len(), MAX_TALLY_DIGEST_LEN);
+        assert!(is_valid_tally_digest(&max_sha512));
+
+        // Kills foil-marain-dbf6cbd5 (`s.len() > 32` -> `>= 32`).
+        let exact_32_ver = format!("1.{}", "2".repeat(30));
+        assert_eq!(exact_32_ver.len(), 32);
+        assert!(is_valid_version_token(&exact_32_ver));
+        let over_32_ver = format!("1.{}", "2".repeat(31));
+        assert!(!is_valid_version_token(&over_32_ver));
+    }
 }
