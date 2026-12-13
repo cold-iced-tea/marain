@@ -124,7 +124,7 @@ impl Rng {
         SymbolRecord {
             is_primary,
             file: self.file_path(),
-            symbol: self.ident(),
+            symbol: (self.range(4) != 0).then(|| self.ident()),
             kind: match self.range(4) {
                 0 => "function".to_owned(),
                 1 => "struct".to_owned(),
@@ -141,6 +141,7 @@ impl Rng {
                 .then(|| format!("{:08x}", self.next_u64() as u32)),
             doc_hash: self.bool().then(|| self.ident()),
             match_kind,
+            quarantined: self.range(5) == 0,
             signature: self.bool().then(|| {
                 if self.bool() {
                     format!("fn {}() -> Result<()>", self.ident())
@@ -194,9 +195,9 @@ impl Rng {
         let displayed_peers = entries.len();
         let extra_peers = if self.bool() { self.range(25) } else { 0 };
         let total_peers = displayed_peers + extra_peers;
-        let displayed_units: usize = entries.iter().map(|e| e.count as usize).sum();
+        let displayed_units: u64 = entries.iter().map(|e| u64::from(e.count)).sum();
         let extra_units = if extra_peers > 0 {
-            extra_peers + self.range(20)
+            (extra_peers + self.range(20)) as u64
         } else {
             0
         };

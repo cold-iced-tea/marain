@@ -84,8 +84,15 @@ Wire output:
 - **Explicit epistemic markers**: `@not_found`, scoped `@none` / `@unknown` /
   `@unsearched`, `@quarantined`, `!stale` (invalidation), and `!suspended`
   (recoverable parse freeze).
-- **Verified truncation arithmetic**: rejects inconsistent `total`/`displayed`/`omitted`
-  and unit counts at both encode and decode time.
+- **Verified truncation arithmetic**: `try_encode` and `decode` strictly reject
+  inconsistent `total`/`displayed`/`omitted` and unit counts (including uncapped
+  groups where `total_units != displayed_units`), while infallible `encode`
+  clamps inconsistent counts to valid bounds so it never emits an undecodable
+  frame.
+- **v0.1/Leyline header compatibility**: `decode` accepts headers without
+  `quarantined=` (decoding as `None`), while `encode` always emits explicit
+  `quarantined=<n|?>`.
+- **MSRV**: Rust 1.88 (edition 2024).
 - **Formal specification**: see [SPEC.md](SPEC.md).
 
 ## License

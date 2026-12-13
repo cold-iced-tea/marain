@@ -5,30 +5,35 @@ structured agent tool responses across **Leyline**, **Summonr**, and **Scry**.
 
 ## Design Guarantees
 
-1. **Bijective round-trip**: For every valid `Frame`, `decode(&encode(&frame)) == Ok(frame)`.
+1. **Bijective round-trip**: For every valid `Frame`, `decode(&try_encode(&frame)?) == Ok(frame)`
+   and `decode(&encode(&frame)) == Ok(frame)`.
 2. **Single-line atom safety**: Untrusted identifiers, paths, and queries cannot
-   inject newlines, control characters, or grammar delimiters.
+   inject newlines, control characters, `U+2028`/`U+2029`, or grammar delimiters.
 3. **Explicit epistemic state**: Missing targets (`@not_found`), empty scoped
    queries (`@none`), unverified/unknown layers (`@unknown`), unsearched layers
-   (`@unsearched`), quarantined symbols (`@quarantined`), known invalidation
-   (`!stale`), and recoverable parse freezes (`!suspended`) are distinct wire
-   constructs.
+   (`@unsearched`), quarantined symbols (`@quarantined` or inline `quarantined=true`),
+   known invalidation (`!stale`), and recoverable parse freezes (`!suspended`)
+   are distinct wire constructs.
 4. **Consistent truncation arithmetic**: Capped navigation groups always enforce
    `total_peers >= displayed_peers`, `omitted == total_peers - displayed_peers`,
-   and `total_units >= displayed_units`.
+   and `total_units >= displayed_units`. Uncapped groups (`omitted == 0`) enforce
+   `total_units == displayed_units`. `try_encode` rejects violations; `encode`
+   clamps counts to consistent bounds so it never emits an undecodable frame.
 5. **Explicit quarantine accounting**: `quarantined=?` distinguishes unverified
-   quarantine state from verified `quarantined=0`.
+   quarantine state from verified `quarantined=0`. On decode, `quarantined=` is
+   optional for backward compatibility with v0.1/Leyline headers (decoded as
+   `None`).
 
 ## Formal Grammar (EBNF)
 
 ```ebnf
-frame           = header LF [ body ] { LF marker } ;
+frame           = header [ LF body ] { LF marker } ;
 
 header          = "@ok" [ "/" atom ]
                   " task=" atom
                   " updated=" uint
                   " inv=[" [ atom { "," atom } ] "]"
-                  " quarantined=" ( uint | "?" )
+                  [ " quarantined=" ( uint | "?" ) ]
                   " loop=" atom "(" uint ")" ;
 
 body            = symbol_list
@@ -39,15 +44,17 @@ body            = symbol_list
 
 symbol_list     = symbol_record { LF symbol_record } ;
 
-symbol_record   = [ "@sym " ] file_atom ":" atom
+symbol_record   = [ "@sym " ] file_atom [ ":" atom ]
                   " [" atom " L" uint "-" uint "]"
                   [ " sig=" atom ]
                   [ " body=" atom ]
                   [ " doc=" atom ]
                   [ " match=" match_kind ]
+                  [ " quarantined=" bool ]
                   [ " :: " line_text ]
                   [ LF "@imports " uint { LF "  " line_text } ]
                   [ LF "@src " uint LF verbatim_bytes ] ;
+                  (* "@src " uint gives the exact UTF-8 byte length of verbatim_bytes *)
 
 match_kind      = "name" | "sig" | "body" | "doc" | atom ;
 
@@ -101,16 +108,19 @@ line_text       = unquoted_line | quoted_string ;
 
 unquoted_atom   = 1*atom_char ;
 atom_char       = (* printable UTF-8 scalar, not whitespace, not control,
+                     not U+2028, not U+2029,
                      not '"', '\', '[', ']', '(', ')', ',' *) ;
 
 unquoted_file_atom = 1*file_atom_char ;
 file_atom_char  = (* atom_char excluding ':' *) ;
 
-unquoted_line   = (* UTF-8 string not starting with '"' and containing no LF, CR,
+unquoted_line   = (* UTF-8 string not starting with '"' and containing no
                      control chars, U+2028, or U+2029 *) ;
 
 quoted_string   = '"' { escaped_char | safe_char } '"' ;
-escaped_char    = '\"' | '\\' | '\n' | '\r' | '\t' | '\b' | '\f' | '\u' 4HEXDIG ;
+escaped_char    = '\"' | '\\' | '\/' | '\n' | '\r' | '\t' | '\b' | '\f'
+                | '\u' 4HEXDIG
+                | '\u' HIGH_SURROGATE '\u' LOW_SURROGATE ;
 
 uint            = 1*DIGIT ;
 uint_gt_1       = (* integer >= 2 *) ;

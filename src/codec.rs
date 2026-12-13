@@ -50,8 +50,24 @@ fn validate_frame(frame: &Frame) -> Result<(), EncodeError> {
                     ),
                 });
             }
-            let displayed_units: usize = group.entries.iter().map(|e| e.count as usize).sum();
-            if group.total_units < displayed_units {
+            let displayed_units = group
+                .entries
+                .iter()
+                .try_fold(0u64, |acc, e| acc.checked_add(u64::from(e.count)))
+                .ok_or_else(|| EncodeError::InconsistentTruncation {
+                    message: "displayed_units overflowed u64".to_owned(),
+                })?;
+            let omitted = group.total_peers - displayed_peers;
+            if omitted == 0 {
+                if group.total_units != displayed_units {
+                    return Err(EncodeError::InconsistentTruncation {
+                        message: format!(
+                            "uncapped group has total_units ({}) != displayed_units ({displayed_units})",
+                            group.total_units
+                        ),
+                    });
+                }
+            } else if group.total_units < displayed_units {
                 return Err(EncodeError::InconsistentTruncation {
                     message: format!(
                         "total_units ({}) < displayed_units ({displayed_units})",
@@ -124,8 +140,10 @@ fn encode_symbol(out: &mut String, s: &SymbolRecord) {
         out.push_str("@sym ");
     }
     write_file_atom(out, &s.file);
-    out.push(':');
-    write_atom(out, &s.symbol);
+    if let Some(sym) = &s.symbol {
+        out.push(':');
+        write_atom(out, sym);
+    }
     out.push_str(" [");
     write_atom(out, &s.kind);
     let _ = write!(out, " L{}-{}]", s.start_line, s.end_line);
@@ -144,6 +162,9 @@ fn encode_symbol(out: &mut String, s: &SymbolRecord) {
     if let Some(mk) = &s.match_kind {
         out.push_str(" match=");
         write_atom(out, mk.as_str());
+    }
+    if s.quarantined {
+        out.push_str(" quarantined=true");
     }
     if let Some(sig_text) = &s.signature {
         out.push_str(" :: ");
@@ -197,8 +218,15 @@ fn encode_edge_group(out: &mut String, group: &EdgeGroup) {
     let displayed_peers = group.entries.len();
     let total_peers = group.total_peers.max(displayed_peers);
     let omitted = total_peers - displayed_peers;
-    let displayed_units: usize = group.entries.iter().map(|e| e.count.max(1) as usize).sum();
-    let total_units = group.total_units.max(displayed_units);
+    let displayed_units = group
+        .entries
+        .iter()
+        .fold(0u64, |acc, e| acc.saturating_add(u64::from(e.count.max(1))));
+    let total_units = if omitted == 0 {
+        displayed_units
+    } else {
+        group.total_units.max(displayed_units)
+    };
 
     out.push_str("  ");
     out.push_str(group.provenance.as_str());
@@ -412,6 +440,7 @@ impl<'a> Cursor<'a> {
         if !self.is_eof() {
             if self.src.as_bytes()[self.pos] == b'\n' {
                 self.pos += 1;
+                self.line += 1;
             } else {
                 return Err(DecodeError::Syntax {
                     line: self.line + 1,
@@ -553,12 +582,15 @@ fn parse_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
             }
         }
     }
-    let rest = expect_prefix(rest, " quarantined=", line_no)?;
-    let (quarantined, rest) = if let Some(after_q) = rest.strip_prefix('?') {
-        (None, after_q)
+    let (quarantined, rest) = if let Some(after_q_key) = rest.strip_prefix(" quarantined=") {
+        if let Some(after_q) = after_q_key.strip_prefix('?') {
+            (None, after_q)
+        } else {
+            let (n, r) = parse_u64_prefix(after_q_key, "quarantined", line_no)?;
+            (Some(n), r)
+        }
     } else {
-        let (n, r) = parse_u64_prefix(rest, "quarantined", line_no)?;
-        (Some(n), r)
+        (None, rest)
     };
     let rest = expect_prefix(rest, " loop=", line_no)?;
     let (action, rest) = decode_atom_prefix(rest, line_no)?;
@@ -619,8 +651,12 @@ fn parse_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
         (false, line)
     };
     let (file, rest) = decode_file_atom_prefix(rest, line_no)?;
-    let rest = expect_prefix(rest, ":", line_no)?;
-    let (symbol, rest) = decode_atom_prefix(rest, line_no)?;
+    let (symbol, rest) = if let Some(after_colon) = rest.strip_prefix(':') {
+        let (sym, r) = decode_atom_prefix(after_colon, line_no)?;
+        (Some(sym), r)
+    } else {
+        (None, rest)
+    };
     let rest = expect_prefix(rest, " [", line_no)?;
     let (kind, rest) = decode_atom_prefix(rest, line_no)?;
     let rest = expect_prefix(rest, " L", line_no)?;
@@ -633,6 +669,7 @@ fn parse_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
     let mut body_hash = None;
     let mut doc_hash = None;
     let mut match_kind = None;
+    let mut quarantined = false;
     let mut signature = None;
 
     while !rest.is_empty() {
@@ -657,6 +694,20 @@ fn parse_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
             let (atom, r) = decode_atom_prefix(v, line_no)?;
             match_kind = Some(MatchKind::from_atom(atom));
             rest = r;
+        } else if let Some(v) = after_space.strip_prefix("quarantined=") {
+            if let Some(r) = v.strip_prefix("true") {
+                quarantined = true;
+                rest = r;
+            } else if let Some(r) = v.strip_prefix("false") {
+                quarantined = false;
+                rest = r;
+            } else {
+                return Err(DecodeError::Syntax {
+                    line: line_no,
+                    message: "expected `true` or `false` for symbol quarantined attribute"
+                        .to_owned(),
+                });
+            }
         } else {
             return Err(DecodeError::Syntax {
                 line: line_no,
@@ -716,6 +767,7 @@ fn parse_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
         body_hash,
         doc_hash,
         match_kind,
+        quarantined,
         signature,
         imports,
         body_preview,
@@ -797,9 +849,9 @@ fn parse_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
                 message: format!("unknown edge unit `{unit_str}`"),
             })?;
             let r = expect_prefix(r, "=", hdr_line_no)?;
-            let (total_u, r) = parse_usize_prefix(r, "total_units", hdr_line_no)?;
+            let (total_u, r) = parse_u64_prefix(r, "total_units", hdr_line_no)?;
             let r = expect_prefix(r, "/", hdr_line_no)?;
-            let (disp_u, r) = parse_usize_prefix(r, "displayed_units", hdr_line_no)?;
+            let (disp_u, r) = parse_u64_prefix(r, "displayed_units", hdr_line_no)?;
             if !r.is_empty() {
                 return Err(DecodeError::Syntax {
                     line: hdr_line_no,
@@ -830,7 +882,7 @@ fn parse_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
                 message: format!("unknown edge unit `{unit_str}`"),
             })?;
             let r = expect_prefix(r, "=", hdr_line_no)?;
-            let (total_u, r) = parse_usize_prefix(r, "total_units", hdr_line_no)?;
+            let (total_u, r) = parse_u64_prefix(r, "total_units", hdr_line_no)?;
             if !r.is_empty() {
                 return Err(DecodeError::Syntax {
                     line: hdr_line_no,
@@ -892,7 +944,13 @@ fn parse_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
             ),
         });
     }
-    let actual_disp_units: usize = entries.iter().map(|e| e.count as usize).sum();
+    let actual_disp_units = entries
+        .iter()
+        .try_fold(0u64, |acc, e| acc.checked_add(u64::from(e.count)))
+        .ok_or_else(|| DecodeError::InconsistentTruncation {
+            line: hdr_line_no,
+            message: "displayed_units overflowed u64".to_owned(),
+        })?;
     if actual_disp_units != expected_disp_units {
         return Err(DecodeError::InconsistentTruncation {
             line: hdr_line_no,

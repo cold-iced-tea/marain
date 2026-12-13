@@ -2,6 +2,7 @@ use std::fmt;
 
 /// Errors produced when decoding a Marain wire frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DecodeError {
     /// Input was empty or ended unexpectedly.
     UnexpectedEof { context: &'static str },
@@ -46,6 +47,7 @@ impl std::error::Error for DecodeError {}
 
 /// Errors produced when validating a `Frame` before encoding via [`crate::try_encode`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EncodeError {
     /// A `NavEdge` had `count == 0` (multiplicity must be at least 1).
     ZeroMultiplicity { target: String },

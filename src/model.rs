@@ -58,6 +58,7 @@ impl LoopSignal {
 
 /// Primary payload of a Marain frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FrameBody {
     /// Empty body (e.g. markers-only response).
     Empty,
@@ -101,16 +102,16 @@ impl MatchKind {
     }
 }
 
-/// A symbol record for `find` or `read` responses.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A symbol (or file-level) record for `find` or `read` responses.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SymbolRecord {
     /// When `true`, renders with the `@sym ` prefix (`read` response).
     pub is_primary: bool,
     /// File path containing the symbol (may be empty for external symbols).
     pub file: String,
-    /// Symbol name or qualified path within the file.
-    pub symbol: String,
-    /// Symbol kind (e.g. `function`, `struct`, `method`).
+    /// Symbol name or qualified path within the file (`None` for file-level records).
+    pub symbol: Option<String>,
+    /// Symbol kind (e.g. `function`, `struct`, `method`, `file`).
     pub kind: String,
     /// 1-based inclusive start line.
     pub start_line: u32,
@@ -124,12 +125,34 @@ pub struct SymbolRecord {
     pub doc_hash: Option<String>,
     /// Optional match origin (`match=body`, etc.).
     pub match_kind: Option<MatchKind>,
+    /// Whether this symbol is quarantined (`quarantined=true`).
+    pub quarantined: bool,
     /// Optional single-line signature (` :: ...`).
     pub signature: Option<String>,
     /// Optional import list (`@imports`).
     pub imports: Vec<String>,
     /// Optional verbatim source or body preview (`@src <bytes>`).
     pub body_preview: Option<String>,
+}
+
+impl SymbolRecord {
+    /// Construct a symbol record with required identity and span fields.
+    pub fn new(
+        file: impl Into<String>,
+        symbol: Option<String>,
+        kind: impl Into<String>,
+        start_line: u32,
+        end_line: u32,
+    ) -> Self {
+        Self {
+            file: file.into(),
+            symbol,
+            kind: kind.into(),
+            start_line,
+            end_line,
+            ..Self::default()
+        }
+    }
 }
 
 /// Rooted grouped navigation payload (`deps`).
@@ -254,7 +277,7 @@ pub struct EdgeGroup {
     /// Total distinct peers before truncation (`>= entries.len()`).
     pub total_peers: usize,
     /// Total sites/hits/co-commits across all peers (`>= sum(entry.count)`).
-    pub total_units: usize,
+    pub total_units: u64,
     /// Displayed peer entries (each with multiplicity >= 1).
     pub entries: Vec<NavEdge>,
 }
@@ -270,9 +293,11 @@ impl EdgeGroup {
         self.total_peers.saturating_sub(self.entries.len())
     }
 
-    /// Sum of multiplicities across displayed entries.
-    pub fn displayed_units(&self) -> usize {
-        self.entries.iter().map(|e| e.count as usize).sum()
+    /// Checked sum of multiplicities across displayed entries (saturating on overflow).
+    pub fn displayed_units(&self) -> u64 {
+        self.entries
+            .iter()
+            .fold(0u64, |acc, e| acc.saturating_add(u64::from(e.count)))
     }
 }
 
@@ -294,6 +319,7 @@ impl NavEdge {
 
 /// Explicit epistemic, quarantine, and freeze markers.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Marker {
     /// `@none scope=<scope> [dir=<in|out>] [kind=<kind>]` — target exists, no qualifying links.
     None {

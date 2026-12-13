@@ -44,6 +44,16 @@ fn header_variants_and_unverified_quarantine() {
         "@ok task=r7 updated=0 inv=[] quarantined=0 loop=ok(1)"
     );
     assert_eq!(decode(&wire2).unwrap(), f2);
+
+    // v0.1 / Leyline header without `quarantined=` decodes cleanly as None
+    let v01_wire = "@ok task=r7 updated=1 inv=[c1] loop=warn(2)";
+    let v01 = decode(v01_wire).unwrap();
+    assert_eq!(v01.header.version, None);
+    assert_eq!(v01.header.task, "r7");
+    assert_eq!(v01.header.updated, 1);
+    assert_eq!(v01.header.inv, vec!["c1".to_owned()]);
+    assert_eq!(v01.header.quarantined, None);
+    assert_eq!(v01.header.loop_signal, LoopSignal::new("warn", 2));
 }
 
 #[test]
@@ -75,7 +85,7 @@ fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
             SymbolRecord {
                 is_primary: true,
                 file: "src/auth.rs".into(),
-                symbol: "Session::verify".into(),
+                symbol: Some("Session::verify".into()),
                 kind: "method".into(),
                 start_line: 10,
                 end_line: 24,
@@ -83,6 +93,7 @@ fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
                 body_hash: Some("12345678".into()),
                 doc_hash: Some("feedface".into()),
                 match_kind: Some(MatchKind::Body),
+                quarantined: false,
                 signature: Some("pub fn verify(&self, tok: &str) -> bool".into()),
                 imports: vec![
                     "use crate::crypto;".into(),
@@ -96,7 +107,7 @@ fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
             SymbolRecord {
                 is_primary: false,
                 file: "src/a:b.rs".into(),
-                symbol: "edge::case".into(),
+                symbol: Some("edge::case".into()),
                 kind: "function".into(),
                 start_line: 1,
                 end_line: 3,
@@ -104,17 +115,20 @@ fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
                 body_hash: None,
                 doc_hash: None,
                 match_kind: Some(MatchKind::Signature),
+                quarantined: true,
                 signature: Some("\"starts_with_quote\"".into()),
                 imports: vec![],
                 body_preview: Some(String::new()),
             },
+            SymbolRecord::new("src/readme.md", None, "file", 1, 42),
         ]),
         markers: vec![],
     };
 
     let wire = try_encode(&f).unwrap();
     assert!(wire.contains("@sym src/auth.rs:Session::verify [method L10-24] sig=abcdef01 body=12345678 doc=feedface match=body :: pub fn verify(&self, tok: &str) -> bool"));
-    assert!(wire.contains("\"src/a:b.rs\":edge::case [function L1-3] sig=00112233 match=sig :: \"\\\"starts_with_quote\\\"\""));
+    assert!(wire.contains("\"src/a:b.rs\":edge::case [function L1-3] sig=00112233 match=sig quarantined=true :: \"\\\"starts_with_quote\\\"\""));
+    assert!(wire.contains("\nsrc/readme.md [file L1-42]"));
     assert_eq!(decode(&wire).unwrap(), f);
 }
 
@@ -338,5 +352,71 @@ fn try_encode_validation_errors() {
     assert!(matches!(
         try_encode(&bad_total),
         Err(EncodeError::InconsistentTruncation { .. })
+    ));
+
+    // Regression: uncapped group (omitted == 0) with total_units != displayed_units
+    let uncapped_mismatch = Frame {
+        header: Header::new("e3"),
+        body: FrameBody::Navigation(NavFrame {
+            root: "a.rs:f".into(),
+            groups: vec![EdgeGroup {
+                provenance: Provenance::StaticExact,
+                direction: Direction::In,
+                kind: "CALLS".into(),
+                unit: EdgeUnit::Sites,
+                total_peers: 2,
+                total_units: 5,
+                entries: vec![NavEdge::new("b.rs:g", 2), NavEdge::new("c.rs:h", 1)],
+            }],
+        }),
+        markers: vec![],
+    };
+    assert!(matches!(
+        try_encode(&uncapped_mismatch),
+        Err(EncodeError::InconsistentTruncation { .. })
+    ));
+    // Infallible encode clamps total_units to displayed_units (3) so decode always succeeds
+    let clamped_wire = encode(&uncapped_mismatch);
+    assert!(clamped_wire.contains("  = <- CALLS 2 sites=3"));
+    let decoded = decode(&clamped_wire).unwrap();
+    if let FrameBody::Navigation(nav) = decoded.body {
+        assert_eq!(nav.groups[0].total_units, 3);
+    } else {
+        panic!("expected navigation body");
+    }
+}
+
+#[test]
+fn error_line_number_after_src_block() {
+    // Line 1: header
+    // Line 2: symbol
+    // Line 3: @src 5
+    // Line 4: hello
+    // Line 5: @unknown dir=in   <-- missing scope=, error must report line 5
+    let wire_single = "@ok/0.2.1 task=t updated=0 inv=[] quarantined=0 loop=ok(1)\n\
+a.rs:f [function L1-1]\n\
+@src 5\n\
+hello\n\
+@unknown dir=in";
+    assert!(matches!(
+        decode(wire_single),
+        Err(DecodeError::Syntax { line: 5, .. })
+    ));
+
+    // Line 1: header
+    // Line 2: symbol
+    // Line 3: @src 11
+    // Line 4: line1
+    // Line 5: line2
+    // Line 6: @unknown dir=in   <-- error must report line 6
+    let wire_multi = "@ok/0.2.1 task=t updated=0 inv=[] quarantined=0 loop=ok(1)\n\
+a.rs:f [function L1-2]\n\
+@src 11\n\
+line1\n\
+line2\n\
+@unknown dir=in";
+    assert!(matches!(
+        decode(wire_multi),
+        Err(DecodeError::Syntax { line: 6, .. })
     ));
 }
