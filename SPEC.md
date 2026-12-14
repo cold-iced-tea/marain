@@ -1,148 +1,398 @@
-# Marain v0.3 Wire Grammar Specification
+# Marain-1 (v1.0) Wire Grammar Specification
 
 Marain is a line-oriented, strictly reversible, token-efficient wire grammar for
 structured agent tool responses across **Leyline**, **Summonr**, and **Scry**.
-v0.3 preserves full backward decoding for v0.2.1 and v0.1 frames while adding
-hash-pinned `@edit`/`@cutover`, CPG `role`/`taint`, diagrammatic `@ego` maps
-with `current-attention` next-hop cues, durability/confidence tiers, federated
-SCIP-style `@slice` frames, unified illocutionary `ASSERT`/`PETITION` (`?`)
-tags with strictly symbolic `@err` codes, deterministic binary IPC (`MRN3`),
-and Exp 18 explicit-framing emission (flattened `file:symbol` leaves, readable
-`exact`/`heuristic`/`dynamic`/`unknown` + `in`/`out` labels, quoted `@`/`!`
-leading atoms, and `encode_uid` hash-noise omission).
+**Marain-1 (`@1.0`)** adopts the **A6 "sigil rings"** surface notation while
+keeping the canonical semantic IR, deterministic binary IPC (`MRN3`), Wave 4
+provenance/integrity algebra, and decision-theoretic calibration unchanged.
+
+Marain-1 preserves full backward decoding for legacy **v0.3**, **v0.2.1**, and
+**v0.1** frames (`@ok[/<ver>] ...`) with **no alias layer**: each frame is
+decoded strictly under the grammar selected by its header line.
+
+Shipped machine-readable grammar and model prompt reference:
+
+- GBNF (decoder-enforceable): [`grammar/marain-1.gbnf`](grammar/marain-1.gbnf)
+- Model syntax card: [`grammar/marain-1-syntax-card.txt`](grammar/marain-1-syntax-card.txt)
+
+> **Status: Adopted — Marain-1 (v1.0) Surface Notation**
+>
+> 1. **Single-meaning sigils**:
+>    - `?` = `PETITION` stance (paired with `!` = `ASSERT`).
+>    - `*` = unknown (provenance/confidence stroke `<*`, `*>`, `*<node_id>`, `*`,
+>      and header `quarantined=*`).
+>    - `|` = unknown-layer absence marker (`| <scope>[ <|>] [<kind>]`).
+> 2. **Derived counts**:
+>    - **Omitted** on uncapped navigation groups (`n`, `sites=M`), `@ego`
+>      (`nodes=`, `edges=`, `attention=`), `@slice` (`displayed=`, `omitted=`),
+>      and `@imports` (`N`).
+>    - **Retained** on capped groups (`total=<total> <unit>=<units>`) and capped
+>      slices (`total=<total>`), where the true total cannot be recomputed from
+>      the displayed lines.
+> 3. **Carrier framing rule**: A Marain-1 frame MUST be decoded only as one
+>    complete unit from a carrier that delimits its length (such as an MCP JSON
+>    string or length-prefixed stdio framing). No consumer may split Marain-1
+>    frames by line or stream them line by line.
+> 4. **Rollout rule**: This release adds the Marain-1 (`@1.0`) encoder and
+>    decoder alongside v0.3. Encoding v0.3 stays available, and nothing in
+>    `marain` forces callers onto `1.0`. The emitter default remains v0.3: a
+>    frame whose header carries `None` or `Some("0.3")` still encodes as v0.3.
+>    Emitting Marain-1 (`@1.0`) is opt-in via `header.version = Some("1.0")`.
+>    Switching downstream defaults is a separate later step.
 
 ## Design Guarantees
 
-1. **Bijective round-trip**: For every valid `Frame`, `decode(&try_encode(&frame)?) == Ok(frame)`
-   and `decode(&encode(&frame)) == Ok(frame)`.
+1. **Bijective round-trip**: For every valid `Frame` with `version = Some("1.0")`,
+   `decode(&try_encode(&frame)?) == Ok(frame)` and `decode(&encode(&frame)) == Ok(frame)`.
+   Legacy v0.3 / v0.2.1 / v0.1 frames decode into the same `Frame` IR.
 2. **Single-line atom safety**: Untrusted identifiers, paths, and queries cannot
-   inject newlines, control characters, `U+2028`/`U+2029`, or grammar delimiters.
+   inject newlines, control characters, `U+2028`/`U+2029`, invisible/BiDi
+   formatting characters, grammar delimiters, or line-start/slot sigils.
 3. **Explicit epistemic state**: Missing targets (`@not_found`), empty scoped
-   queries (`@none`), unverified/unknown layers (`@unknown`), unsearched layers
-   (`@unsearched`), quarantined symbols (`@quarantined` or inline `quarantined=true`),
-   known invalidation (`!stale`), and recoverable parse freezes (`!suspended`)
-   are distinct wire constructs.
-4. **Consistent truncation arithmetic**: Capped navigation groups always enforce
-   `total_peers >= displayed_peers`, `omitted == total_peers - displayed_peers`,
-   and `total_units >= displayed_units`. Uncapped groups (`omitted == 0`) enforce
-   `total_units == displayed_units`. `try_encode` rejects violations; `encode`
-   clamps counts to consistent bounds so it never emits an undecodable frame.
-5. **Explicit quarantine accounting**: `quarantined=?` distinguishes unverified
-   quarantine state from verified `quarantined=0`. On decode, `quarantined=` is
-   optional for backward compatibility with v0.1/Leyline headers (decoded as
-   `None`).
+   queries (`-`), unverified/unknown layers (`|`), unsearched layers (`_`),
+   quarantined symbols (`@quarantined` or inline `quarantined`), known
+   invalidation (`@stale`), recoverable parse freezes (`@suspended`),
+   cryptographic tallies (`#<id>`), and untrusted prose (`>`) are distinct wire
+   constructs.
+4. **Consistent truncation arithmetic**: Capped navigation groups enforce
+   `total_peers > displayed_peers` and `total_units >= displayed_units + (total_peers - displayed_peers)`.
+   Uncapped groups have `total_peers == displayed_peers` and
+   `total_units == displayed_units` (recomputed on decode). Capped slices enforce
+   `total_items > displayed`. `try_encode` rejects violations; `encode` clamps
+   counts to consistent bounds so it never emits an undecodable frame.
+5. **Explicit quarantine accounting**: `quarantined=*` (v0.3: `quarantined=?`)
+   distinguishes unverified quarantine state (`None`) from verified
+   `quarantined=0` (`Some(0)`, silent default in Marain-1). A frame carrying
+   quarantined evidence must never claim `quarantined < min_quarantined_count()`.
+6. **Orthogonal cloister boundary (`--orth`)**: `encode_orth` and `decode_orth`
+   enforce canonical framing for `@1.0` (Marain-1 A6) and `@ok/0.3` (v0.3),
+   reject `@hearsay` (`>`) markers, reject legacy v0.1/v0.2.1 envelopes and
+   unsupported versions, and verify byte-for-byte canonicality
+   (`encode_orth(decode_orth(s)) == s`), failing closed with `E_ORTH_VIOLATION`.
 
-## Formal Grammar (EBNF)
+## Version Header & Decoder Dispatch
+
+The first line of every wire frame selects the decoder unambiguously without an
+alias layer:
+
+| First-line prefix | Selected decoder | Notes |
+|---|---|---|
+| `@1.0 ` | **Marain-1 (A6)** | Only `@1.0` selects the A6 decoder; future minor versions must be listed explicitly. |
+| `@<major>.<minor>[.<patch>]` (any other `major >= 1`, e.g. `@2.0`, `@1.7`) | **Rejected (`UnsupportedVersion`)** | Fails closed with `DecodeError::UnsupportedVersion` and never reaches the A6 decoder. |
+| `@ok ` or `@ok/<ver> ` | **Legacy v0.1 / v0.2.1 / v0.3** | Existing v0.1–v0.3 decoder. `@ok/0.3` remains valid under `decode_orth`; v0.1/v0.2.1 are rejected by `decode_orth`. |
+| Headerless UID body/marker (`encode_uid` only) | **Explicit-framing UID** | Allowed by `decode()` when `allow_default_header` is enabled; rejected by `decode_orth()`. |
+
+**No alias layer**:
+- A Marain-1 (`@1.0`) frame MUST NOT contain v0.3 keywords or sigils (e.g.
+  `task=`, `act=ASSERT`, `exact in CALLS`, `node `, `edge `, `current-attention `,
+  `@none `, `@unknown `, `@unsearched `, `@tally `, `@hearsay `, `!stale `,
+  `!suspended `, `role=`, `taint=`).
+- A legacy `@ok/...` frame MUST NOT contain Marain-1 sigils (`<=`, `%1`, `#id`,
+  `> `, `- `, `| `, `_ `, `^durable`, `@stale`, `@suspended`).
+- Mixing syntax across versions is a hard `DecodeError::Syntax`.
+
+## Canonical Form Rules
+
+### Whitespace and Line Endings
+
+- Line separator is a single ASCII LF (`0x0A`, `\n`). CR (`\r`), CRLF, `U+2028`,
+  and `U+2029` are forbidden outside JSON-escaped quoted strings and `@src`
+  verbatim payloads.
+- **No trailing LF at EOF** and **no blank lines** between header, body, or
+  markers.
+- Tokens on a line are separated by a **single ASCII space (`0x20`)**. Tabs,
+  multiple consecutive spaces, and trailing spaces are forbidden.
+- Child indentation uses exact ASCII spaces:
+  - 2 spaces (`  `): `@imports` entries, navigation `edge_group` lines, `@ego`
+    `node` / `edge` / `cue` lines, `@slice` entries.
+  - 4 spaces (`    `): navigation `leaf` lines (flattened `file:member` targets;
+    6-space file-scoped grouping is legacy v0.2.1 only and is not emitted in
+    Marain-1).
+- List literals (`[a,b,c]`) contain **no spaces** after commas or inside brackets.
+
+### Numbers (Integers and Floats)
+
+- **Unsigned integers (`uint`)**: Base-10 ASCII digits only: `"0"` or
+  `[1-9][0-9]*`. Leading `+`, leading zeros (`01`), underscores (`1_000`), and
+  non-decimal radices (`0x10`, `0o7`, `0b10`) are **forbidden**.
+  - `uint_ge_1` (`[1-9][0-9]*`): `sym.start_line`, `sym.end_line`, `ego.node.ring`,
+    `strain.window`, `group.total`, `group.units` (capped), `slice.total`,
+    `ego.omitted`.
+  - `uint_ge_2` (`>= 2`): navigation leaf multiplicity `x<count>`.
+- **Floating-point numbers (`ufloat`)**: Used for `header.wager` (`[0.0, 1.0]`),
+  `strain.score` (`[0.0, 1.0]`), `tremor.value` (`>= 0.0`), and
+  `tremor.baseline` (`>= 0.0`).
+  - **Accepted syntax**: Non-negative finite decimal or scientific notation
+    `( "0" | [1-9][0-9]* ) ( "." [0-9]+ )? ( [eE] [+-]? [0-9]+ )?`, at most
+    `MAX_FLOAT_TOKEN_BYTES` (64) bytes.
+  - **Rejected**: Negative numbers (`-0.5`), signed zero (`-0.0`), leading `+`
+    (`+0.5`), leading zeros (`00.5`), bare decimal points (`.5`, `5.`), non-decimal
+    radices (`0x1p0`), `NaN`, `inf`, `-inf`, `Infinity`, and non-zero mantissas
+    that underflow binary64 to `0.0` (e.g. `1e-999`).
+  - **Canonical emission (`format_canonical_float`)**:
+    1. `0.0` → `"0.00"`.
+    2. Values outside `[1e-4, 1e15)` → lowercase Rust scientific notation
+       (`{v:e}`, e.g. `1e-5`, `1.5e16`).
+    3. Values in `[1e-4, 1e15)`: format to 4 decimal places (`{v:.4}`). If
+       round-tripping to `f64` is exact, trim trailing zeros while keeping at
+       least 2 decimal places (e.g. `0.92`, `3.00`, `0.125`). Otherwise emit
+       shortest exact Rust decimal (`{v}`) if `<= 24` bytes, else `{v:e}`.
+
+### Empty and Zero Counts
+
+| Construct | Empty / zero rule in Marain-1 |
+|---|---|
+| `Header` defaults | `updated=0`, `inv=[]`, `quarantined=Some(0)`, `loop=ok(1)` are **omitted** in canonical form. Non-default values are emitted explicitly (`quarantined=*` for `None`, `quarantined=N` for `N > 0`, `loop=ok(0)` when `hit_count == 0`, `updated=N` for `N > 0`, `inv=[...]` when non-empty). |
+| `FrameBody::Empty` | Header line only (followed by optional markers). |
+| `FrameBody::Symbols([])` | **Forbidden** (`EncodeError::EmptySymbols`). Must contain `>= 1` symbol. |
+| `SymbolRecord.imports` | Empty `vec![]` omits `@imports` entirely. Non-empty emits `@imports` followed by 2-space lines (at least 1). |
+| `NavFrame.groups` | Empty `vec![]` emits `@ <root>` with no child lines. |
+| `EdgeGroup` (uncapped) | `total_peers == entries.len()` and `total_units == sum(e.count)`. Emits `  <arrow> <kind>` (omitting default unit `sites`; emitting ` hits` or ` cocommits` if non-default). An empty uncapped group (`0` entries) has no leaf lines. |
+| `EdgeGroup` (capped) | `total_peers > entries.len()`. Always emits `  <arrow> <kind> total=<total_peers> <unit>=<total_units>` (explicit unit even when `sites`). On decode, `displayed_peers = entries.len()`, `omitted = total_peers - displayed_peers`, `displayed_units = sum(e.count)`. |
+| `NavEdge.count` | `0` is **forbidden** (`ZeroMultiplicity`). `1` omits `x1`. `>= 2` emits ` x<count>`. |
+| `EgoMap` | Empty `nodes`/`edges`/`next_hops` emits `@ego <focus> hops=<H>` (`omitted=<N>` omitted when `0`). |
+| `FederatedSlice` | Uncapped (`total_items == entries.len()`) omits `total=`. Capped (`total_items > entries.len()`) emits ` total=<total_items>`. Defaults `^durable` and `=` are omitted. |
+| `AspectDigest` | Empty lists always emit `[]` (`@aspect [] [] []`). `trunc` omitted unless `truncated == true`. |
+| `Strain` | `window >= 1` always required. When `tremor_count == 0`, `score` MUST be `0.00`, `trend` MUST be `steady`, and `top=` MUST be omitted. |
+| `Foil` | `sim=true` is mandatory and implied by `@foil`; `sim=false` is **forbidden** (`InvalidFoil`). |
+
+### Lexical Safety and Quoting
+
+Marain-1 uses Marain's base atom lexer plus slot-specific leading-character
+quoting so untrusted values can never masquerade as sigils or keywords:
+
+1. **Base Marain-1 unquoted atom**: Non-empty UTF-8 containing no ASCII
+   whitespace, C0/C1 control characters (`<= 0x1F`, `0x7F..=0x9F`),
+   `U+2028`/`U+2029`, invisible/BiDi format characters
+   (`is_invisible_or_bidi_format`), or delimiters ``"``, `\`, `[`, `]`, `(`,
+   `)`, `,`; and **not starting with** `@`, `!`, `?`, `*`, or `%` (the shared
+   Marain-1 lead-exclusion set).
+2. **File atom (`file_atom`)**: Base Marain-1 atom also excluding `:` anywhere.
+3. **Top-level symbol `file` (`file_atom_top`)**: Base `file_atom` also
+   excluding leading `#`, `>`, `-`, `|`, `_` (top-level marker sigils).
+4. **Ego node `id` (`atom_node`)**: Base Marain-1 atom also excluding leading
+   `=`, `~`, `+` (the remaining confidence strokes; `*` and `%` are already
+   excluded by the base set).
+5. **Ego edge / cue endpoint (`atom_ref`)**: Declared nodes are referenced by
+   1-based sequential ring index `%<ring>` (`%1`, `%2`, ..., `%N` in node
+   declaration order, `1 <= N <= 256`; out-of-order, duplicate, or dangling
+   ring indices are rejected on decode). Undeclared atom endpoints use the base
+   Marain-1 atom rule (which excludes leading `%`), and an edge `from` atom
+   MUST NOT be the bare keyword `next` (must be quoted as `"next"`).
+6. **Absence marker `kind` (`atom_abs_kind`)**: Base Marain-1 atom also
+   excluding leading `<` or `>` (direction sigils).
+8. **Hearsay claim**: Always emitted as a JSON-quoted string (`qstr`), never
+   bare.
+9. **Single-line text (`line_text`, used for `signature` and `imp`)**: Unquoted
+   if non-empty, not starting with `"`, and containing no control or
+   invisible/BiDi characters; otherwise JSON-quoted (`qstr`).
+10. **JSON quoting (`qstr`)**: Standard RFC 8259 string escapes (`\"`, `\\`,
+    `\/`, `\n`, `\r`, `\t`, `\b`, `\f`, `\uXXXX` with UTF-16 surrogate pairs for
+    non-BMP control/invisible chars). Control and invisible/BiDi characters are
+    always escaped.
+11. **Strict canonical decode**: `decode()` on `@1.0` frames enforces exact
+    canonicality (`encode(&frame) == input`), rejecting non-canonical floats,
+    explicit silent defaults, over-quoted atoms, and out-of-order rings. Legacy
+    `@ok[/...]` decoding remains lenient (and rejects `@ok/<major>=1...` with
+    `DecodeError::UnsupportedVersion`).
+
+## Formal Grammar (Marain-1 EBNF)
 
 ```ebnf
 frame           = header [ LF body ] { LF marker } ;
 
-header          = "@ok" [ "/" atom ]
-                  " task=" atom
-                  " updated=" uint
-                  " inv=[" [ atom { "," atom } ] "]"
-                  [ " quarantined=" ( uint | "?" ) ]
-                  " loop=" atom "(" uint ")" ;
+(* --- Header --- *)
+
+header          = "@1.0 " atom
+                  [ " " stance ]
+                  [ " " ufloat ]
+                  [ " " dur ]
+                  [ " quarantined=" ( uint | "*" ) ]
+                  [ " loop=" loop_action "(" uint ")" ]
+                  [ " updated=" uint ]
+                  [ " inv=" alist ] ;
+
+stance          = "!" | "?" ;                                   (* ASSERT | PETITION *)
+dur             = "^volatile" | "^normal" | "^durable" ;
+conf            = "=" | "~" | "+" | "*" ;                       (* exact | heuristic | dynamic | unknown *)
+role            = "source" | "transform" | "guard" | "sink" ;
+loop_action     = "ok" | "warn" | "halt" | "stop" ;
 
 body            = symbol_list
                 | navigation
-                | not_found ;
+                | not_found
+                | edit_frame
+                | cutover_frame
+                | ego_map
+                | federated_slice
+                | symbolic_error
+                | aspect_digest
+                | strain_summary ;
 
 (* --- Symbols (find / read) --- *)
 
 symbol_list     = symbol_record { LF symbol_record } ;
 
-symbol_record   = [ "@sym " ] file_atom [ ":" atom ]
-                  " [" atom " L" uint "-" uint "]"
+symbol_record   = [ "@sym " ] file_atom_top [ ":" atom ]
+                  " [" atom " L" uint_ge_1 "-" uint_ge_1 "]"
                   [ " sig=" atom ]
                   [ " body=" atom ]
                   [ " doc=" atom ]
-                  [ " match=" match_kind ]
-                  [ " quarantined=" bool ]
+                  [ " match=" atom ]
+                  [ " quarantined" ]
+                  [ " " dur ]
+                  [ " " conf ]
                   [ " :: " line_text ]
-                  [ LF "@imports " uint { LF "  " line_text } ]
+                  [ LF "@imports" { LF "  " line_text } ]
                   [ LF "@src " uint LF verbatim_bytes ] ;
                   (* "@src " uint gives the exact UTF-8 byte length of verbatim_bytes *)
-
-match_kind      = "name" | "sig" | "body" | "doc" | atom ;
 
 (* --- Grouped Navigation (deps) --- *)
 
 navigation      = "@ " atom { LF edge_group } ;
 
-edge_group      = "  " provenance " " direction " " atom " " group_counts
-                  { LF ( scoped_block | unscoped_leaf ) } ;
+edge_group      = "  " nav_arrow " " atom
+                  ( [ " " unit_name ]
+                  | " total=" uint_ge_1 " " unit_name "=" uint_ge_1 )
+                  { LF "    " leaf } ;
 
-provenance      = "="      (* static_exact *)
-                | "~"      (* static_heuristic *)
-                | "+"      (* dynamic / runtime observed *)
-                | "?" ;    (* unknown *)
-
-direction       = "<-"     (* incoming *)
-                | "->" ;   (* outgoing *)
-
-group_counts    = uncapped_counts | capped_counts ;
-
-uncapped_counts = uint " " unit_name "=" uint ;
-
-capped_counts   = "total=" uint " displayed=" uint " omitted=" uint
-                  " " unit_name "=" uint "/" uint ;
-
+nav_arrow       = "<=" | "<~" | "<+" | "<*"                     (* incoming: exact, heuristic, dynamic, unknown *)
+                | "=>" | "~>" | "+>" | "*>" ;                   (* outgoing: exact, heuristic, dynamic, unknown *)
 unit_name       = "sites" | "hits" | "cocommits" ;
 
-scoped_block    = "    " atom LF "      " leaf { LF "      " leaf } ;
-unscoped_leaf   = "    " leaf ;
+leaf            = atom [ " x" uint_ge_2 ] [ " " role ] [ " " alist ] ;
 
-leaf            = atom [ " x" uint_gt_1 ] ;
+(* --- Not Found --- *)
 
-(* --- Absence, Quarantine & Freeze Markers --- *)
+not_found       = "@not_found " atom [ " do_not_infer=" bool ] ; (* default do_not_infer=true omitted *)
 
-not_found       = "@not_found do_not_infer=" bool " query=" atom ;
+(* --- Hash-Pinned Edit & Staged Cutover --- *)
 
-marker          = "@none scope=" atom [ " dir=" dir_name ] [ " kind=" atom ]
-                | "@unknown scope=" atom [ " dir=" dir_name ] [ " kind=" atom ]
-                | "@unsearched scope=" atom [ " dir=" dir_name ] [ " kind=" atom ]
-                | "@quarantined sym=" atom [ " sig=" atom ] [ " body=" atom ]
-                | "!stale sym=" atom [ " reason=" atom ]
-                | "!suspended sym=" atom [ " reason=" atom ] ;
+edit_frame      = "@edit " atom " " atom
+                  " sig=" atom " body=" atom
+                  [ " new_sig=" atom ] [ " new_body=" atom ]
+                  [ LF cutover_frame ]
+                  [ LF "@src " uint LF verbatim_bytes ] ;
 
-dir_name        = "in" | "out" ;
+cutover_frame   = "@cutover " atom " " atom " " cutover_state
+                  " sig=" atom " body=" atom " pre=" atom " post=" atom ;
 
-(* --- Lexical Rules --- *)
+cutover_state   = "pending" | "staged" | "committed" | "aborted" | "rolled_back" ;
 
-atom            = unquoted_atom | quoted_string ;
-file_atom       = unquoted_file_atom | quoted_string ;
-line_text       = unquoted_line | quoted_string ;
+(* --- Ego Neighborhood Map (with frame-local %ring labels) --- *)
 
-unquoted_atom   = 1*atom_char ;
-atom_char       = (* printable UTF-8 scalar, not whitespace, not control,
-                     not U+2028, not U+2029,
-                     not '"', '\', '[', ']', '(', ')', ',' *) ;
+ego_map         = "@ego " atom " hops=" uint [ " omitted=" uint_ge_1 ]
+                  { LF "  " ego_node }
+                  { LF "  " ego_edge }
+                  { LF "  " ego_cue } ;
 
-unquoted_file_atom = 1*file_atom_char ;
-file_atom_char  = (* atom_char excluding ':' *) ;
+ego_node        = "%" uint_ge_1 " " [ conf ] atom_node " " uint
+                  [ " " role ] [ " " dur ] ;
 
-unquoted_line   = (* UTF-8 string not starting with '"' and containing no
-                     control chars, U+2028, or U+2029 *) ;
+ego_ref         = "%" uint_ge_1 | atom_ref ;
+ego_arrow       = "=>" | "~>" | "+>" | "*>" ;
 
-quoted_string   = '"' { escaped_char | safe_char } '"' ;
-escaped_char    = '\"' | '\\' | '\/' | '\n' | '\r' | '\t' | '\b' | '\f'
-                | '\u' 4HEXDIG
-                | '\u' HIGH_SURROGATE '\u' LOW_SURROGATE ;
+ego_edge        = ego_ref " " ego_arrow " " ego_ref " " atom
+                  [ " " role ] [ " " alist ] ;
 
-uint            = 1*DIGIT ;
-uint_gt_1       = (* integer >= 2 *) ;
+ego_cue         = "next " ego_ref " " uint " " atom ;
+
+(* --- Federated SCIP Slice --- *)
+
+federated_slice = "@slice " atom [ " " dur ] [ " " conf ] [ " total=" uint_ge_1 ]
+                  { LF "  " slice_entry } ;
+
+slice_entry     = file_atom "::" file_atom "::" file_atom ":" atom
+                  " " atom [ " " conf ] [ " " role ] ;
+
+(* --- Symbolic Error, Aspect, Strain --- *)
+
+symbolic_error  = "@err " stance " " atom " " ( "retry" | "final" ) [ " " atom ] ;
+
+aspect_digest   = "@aspect " alist " " alist " " alist [ " trunc" ] ;
+
+strain_summary  = "@strain " atom " " ufloat " " ( "rising" | "cooling" | "steady" )
+                  " window=" uint_ge_1 " tremors=" uint [ " top=" tremor_kind ] ;
+
+tremor_kind     = "mana_near_ceiling" | "retry_pressure" | "recovered_abstain"
+                | "close_inquest_split" | "surprisal_variance" ;
+
+(* --- Markers --- *)
+
+marker          = "- " atom [ " " ( "<" | ">" ) ] [ " " atom_abs_kind ]     (* Marker::None *)
+                | "| " atom [ " " ( "<" | ">" ) ] [ " " atom_abs_kind ]     (* Marker::Unknown *)
+                | "_ " atom [ " " ( "<" | ">" ) ] [ " " atom_abs_kind ]     (* Marker::Unsearched *)
+                | "@quarantined " atom [ " sig=" atom ] [ " body=" atom ]
+                | "@stale " atom [ " reason=" atom ]
+                | "@suspended " atom [ " reason=" atom ]
+                | "#" atom " " tally_kind " " atom " " atom
+                  [ " tool=" atom ] [ " run_id=" atom ]
+                | "> " atom " " qstr [ " source=" atom ]                    (* Marker::Hearsay *)
+                | "@tremor " tremor_kind " " atom " " ufloat
+                  [ " aspect=" atom ] [ " run_id=" atom ]
+                  [ " model=" atom ] [ " baseline=" ufloat ]
+                | "@foil " atom " " atom " " atom " " atom ;                (* sim=true mandatory *)
+
+tally_kind      = "leyline_hash" | "signed_epitaph" | "tool_receipt" ;
+
+(* --- Lexical Primitives --- *)
+
+alist           = "[" [ atom { "," atom } ] "]" ;
+uint            = "0" | [1-9] { DIGIT } ;
+uint_ge_1       = [1-9] { DIGIT } ;
+uint_ge_2       = [2-9] | [1-9] 1*DIGIT ;
+ufloat          = uint [ "." 1*DIGIT ] [ ( "e" | "E" ) [ "+" | "-" ] 1*DIGIT ] ;
 bool            = "true" | "false" ;
 ```
 
-## File-Scoped Grouping Rule
+## Legacy v0.1 / v0.2.1 / v0.3 Backward Decoding
 
-Inside an `edge_group`, contiguous entries sharing the same single-colon file
-prefix `file:member` (where `file` is non-empty, `member` is non-empty, and the
-split is at the first single `:` not part of `::`) are emitted as a 4-space
-`file` header followed by 6-space `member [xN]` leaves whenever two or more
-contiguous entries share that prefix. Decoding reconstructs `file + ":" + member`
-losslessly in original order.
+`decode()` continues to accept all valid v0.1, v0.2.1, and v0.3 frames whose
+header starts with `@ok ` or `@ok/<ver> `:
+
+- v0.3 explicit framing (`@ok/0.3 task=... updated=... inv=[...] quarantined=... loop=...`),
+  keyword attributes (`act=`, `dur=`, `wager=`, `role=`, `taint=`), explicit
+  group/ego/slice/imports counts, `@none`/`@unknown`/`@unsearched`/`@tally`/`@hearsay`,
+  `!stale`/`!suspended`, and `@foil ... sim=true`.
+- v0.1 / v0.2.1 legacy navigation symbols (`=`, `~`, `+`, `?` with `<-`/`->`)
+  and 4-space/6-space **file-scoped grouping** (contiguous `file:member` leaves
+  reconstructed as `file + ":" + member` in original order).
+- Standalone line decoders (`decode_aspect_line`, `decode_tremor_line`,
+  `decode_strain_line`, `decode_foil_line`) accept both Marain-1 and v0.3 line
+  forms; standalone encoders emit Marain-1 form.
+
+## Line, Field, and Frame Size Limits
+
+Both text and binary codecs enforce hard resource bounds (`src/limits.rs`) and
+fail closed with `E_LIMIT_EXCEEDED`:
+
+| Constant | Limit | Scope |
+|---|---|---|
+| `MAX_FRAME_BYTES` | 4 MiB (4,194,304 B) | Total wire frame (text or binary) |
+| `MAX_STRING_BYTES` | 1 MiB (1,048,576 B) | Any single string, atom, or `@src` payload |
+| `MAX_ASPECT_COMPACT_BYTES` | 150 B | Compact `@aspect` line (hard budget) |
+| `MAX_MARKER_LINE_BYTES` | 16 KiB (16,384 B) | Standalone `@tremor`, `@strain`, or `@foil` line |
+| `MAX_FLOAT_TOKEN_BYTES` | 64 B | Any float wire token |
+| `MAX_TREMOR_FIELD_BYTES` | 512 B | `@tremor`, `@strain`, `@tally`, `@hearsay`, `@foil` text fields |
+| `MAX_ERROR_CODE_LEN` | 64 B | `@err` symbolic code |
+| `MIN_TALLY_DIGEST_HEX` / `MAX_TALLY_DIGEST_LEN` | 16 hex / 135 B | `@tally` / `@foil` cryptographic digest |
+| `MAX_INV_CLAIMS` | 1,024 | Header `inv=` list |
+| `MAX_SYMBOLS` | 4,096 | Symbol records per frame |
+| `MAX_IMPORTS_PER_SYMBOL` | 512 | `@imports` entries per symbol |
+| `MAX_EDGE_GROUPS` | 256 | Navigation edge groups |
+| `MAX_EDGES_PER_GROUP` | 4,096 | Displayed leaves per edge group |
+| `MAX_TAINT_LABELS` | 32 | Taint list per edge / leaf |
+| `MAX_EGO_HOPS` | 2 | `@ego` hop radius (`0..=2`) |
+| `MAX_EGO_NODES` | 256 | `@ego` nodes (and `%ring` range `1..=256`) |
+| `MAX_EGO_EDGES` | 512 | `@ego` edges |
+| `MAX_ATTENTION_CUES` | 32 | `@ego` `next` cues |
+| `MAX_SLICE_ENTRIES` | 1,024 | `@slice` displayed entries |
+| `MAX_MARKERS` | 1,024 | Trailing markers per frame |
+| `MAX_ASPECT_SIGILS` / `_TAINT` / `_MOTIFS` | 32 each | Lists in `@aspect` |
+| `MAX_STRAIN_WINDOW` | 10,000 | `@strain` `window` and `tremors` |
+| `MAX_WHY_TERMS` / `_FACTORS` / `_PAIRWISE` / `_ATOM_BYTES` | 1,024 / 64 / 65,536 / 512 | `WhyHowPoly` IR caps |
+| `MAX_VERIFIER_ID_BYTES` | 128 B | `EndorsementProof.verifier_id` |
+
 ## Provenance & Integrity Algebra (Wave 4)
 
 An IR-level algebraic layer over the canonical semantic IR. It adds **no** text or

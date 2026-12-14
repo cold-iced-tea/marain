@@ -3141,7 +3141,7 @@ fn r15_bb_r11_0001_is_v03_explicit_only_for_03_navigation_and_uid() {
         (None, false),
         (Some("0.2.1"), false),
         (Some("0.1"), false),
-        (Some("9.9"), false),
+        (Some("0.9"), false),
     ] {
         let mut h = Header::new("default");
         h.quarantined = None;

@@ -1,10 +1,12 @@
-//! Canonical text encoder and decoder for Marain v0.1, v0.2.1, and v0.3 frames.
+//! Canonical text encoder and decoder for Marain v0.1, v0.2.1, v0.3, and Marain-1 (v1.0) frames.
 
 mod decode;
 mod decode_graph;
 mod decode_markers;
 mod encode;
 mod orth;
+mod v1_decode;
+mod v1_encode;
 mod validate;
 
 use crate::error::{DecodeError, EncodeError};

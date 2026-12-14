@@ -46,6 +46,14 @@ impl<'a> Cursor<'a> {
         self.pos >= self.src.len()
     }
 
+    pub(super) fn line_no(&self) -> usize {
+        self.line
+    }
+
+    pub(super) fn last_had_newline(&self) -> bool {
+        self.last_had_newline
+    }
+
     pub(super) fn peek_line(&self) -> Option<&'a str> {
         if self.is_eof() {
             return None;
@@ -205,6 +213,19 @@ pub(super) fn decode_inner(
             context: "reading header",
         });
     };
+    if first_line.starts_with("@1.0 ") || first_line == "@1.0" {
+        return super::v1_decode::decode_v1_frame(&mut cur, input, check_canonical_len);
+    }
+    if first_line.starts_with('@') && first_line.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+        let ver = first_line[1..]
+            .split_ascii_whitespace()
+            .next()
+            .unwrap_or(&first_line[1..]);
+        return Err(DecodeError::UnsupportedVersion {
+            line: 1,
+            version: ver.to_owned(),
+        });
+    }
     let (line_no, header) = if allow_default_header
         && !first_line.starts_with("@ok")
         && is_headerless_uid_start(first_line)
@@ -613,6 +634,12 @@ fn parse_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
                 message: format!(
                     "invalid header.version `{v}` (expected canonical major.minor[.patch] version token)"
                 ),
+            });
+        }
+        if !v.starts_with("0.") {
+            return Err(DecodeError::UnsupportedVersion {
+                line: line_no,
+                version: v,
             });
         }
         (Some(v), r)
