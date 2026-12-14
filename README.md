@@ -120,6 +120,13 @@ Wire output (v0.3 explicit framing):
   `encode_orth` / `decode_orth` enforce canonical v0.3 wire format across
   cloister walls, rejecting loose prose, unpinned `@hearsay`, duplicate
   attributes, or non-canonical re-encodings with `E_ORTH_VIOLATION`.
+- **Provenance & integrity algebra**: exact `K`-relation semirings
+  (`EpistemicGrade` over confidence/durability/evidence/quarantine/taint, and
+  `WhyHowPoly`, the absorptive `PosBool[X]` provenance polynomial answering "does
+  this claim survive if X is invalidated?") plus a Biba integrity lattice
+  (`IntegrityLevel`, `IntegritySink`, `IntegrityEnvelope`) with robust
+  declassification (`EndorsementProof`), failing closed with
+  `E_INTEGRITY_VIOLATION`. IR-level only: no wire or binary changes.
 - **MSRV**: Rust 1.88 (edition 2024).
 - **Formal specification**: see [SPEC.md](SPEC.md).
 

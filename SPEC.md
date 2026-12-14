@@ -143,3 +143,125 @@ split is at the first single `:` not part of `::`) are emitted as a 4-space
 `file` header followed by 6-space `member [xN]` leaves whenever two or more
 contiguous entries share that prefix. Decoding reconstructs `file + ":" + member`
 losslessly in original order.
+
+## Provenance & Integrity Algebra (Wave 4)
+
+An IR-level algebraic layer over the canonical semantic IR. It adds **no** text or
+binary wire syntax: every existing v0.3 / v0.2.1 / v0.1 frame, `MRN3` frame, and
+`orth` boundary is unchanged.
+
+### `Semiring` (`K`-relations)
+
+`(K, ⊕, ⊗, 0, 1)` with `⊕` = parallel aggregation over alternate derivation paths,
+`⊗` = series composition along one path, `0` = no derivation (identity of `⊕`,
+annihilator of `⊗`), `1` = exact primary fact (identity of `⊗`). Both instances below
+are commutative, idempotent, absorptive, and satisfy left and right distributivity
+exactly. The natural order is `a ≤ b ⇔ a ⊕ b = b`; `⊕` and `⊗` are monotone in it.
+
+### `EpistemicGrade`
+
+`EpistemicGrade = Zero | Present(PathGrade)`. `PathGrade` is a product of five
+distributive lattices; `⊕` is the join and `⊗` the meet, componentwise:
+
+| component     | order (weak → strong)                   | `⊕`      | `⊗`      |
+|---------------|-----------------------------------------|----------|----------|
+| `confidence`  | `unknown < dynamic < heuristic < exact` | max      | min      |
+| `durability`  | `volatile < normal < durable`           | max      | min      |
+| `evidence`    | `hearsay < tally`                       | max      | min      |
+| `quarantined` | `true < false`                          | `a ∧ b`  | `a ∨ b`  |
+| `taint`       | reverse set inclusion                   | `S ∩ T`  | `S ∪ T`  |
+
+`Zero` is an adjoined bottom: `Zero ⊕ x = x`, `Zero ⊗ x = Zero`.
+`1 = Present(exact, durable, tally, quarantined=false, taint={})`.
+One `@hearsay` (or quarantined, or tainted) hop degrades a chain; an independent
+clean path restores it. The algebra never truncates `taint`; `validate`, `try_plus`,
+and `try_times` enforce `MAX_TAINT_LABELS` and fail closed with `E_LIMIT_EXCEEDED`.
+
+Bridges: `Provenance::to_confidence`, and `epistemic_grade()` on `EgoEdge`, `EgoNode`,
+`EdgeGroup`, `SymbolRecord`, `FederatedSlice`, `Tally` (`1` iff its digest is valid,
+else the hearsay grade), and `Hearsay` (`unknown`, `volatile`, `hearsay`).
+
+### `WhyHowPoly` (`PosBool[X]`)
+
+The absorptive positive-boolean provenance polynomial over provenance atoms `X`,
+stored as its canonical minimal antichain of prime implicants
+(`BTreeSet<BTreeSet<String>>`; inner set = conjunction, outer set = disjunction):
+
+- `0 = {}`, `1 = {{}}`, `atom(x) = {{x}}`.
+- `p ⊕ q` = union of conjunctions, then absorption (`S1 ⊆ S2` drops `S2`).
+- `p ⊗ q` = pairwise union of conjunctions, then absorption.
+
+The form is canonical, so `==` is logical equivalence and cyclic derivations converge
+by absorption. Queries: `evaluate(is_alive)`, `survives_invalidation(invalidated)`
+(some conjunction is disjoint from `invalidated`), `without(invalidated)`,
+`minimal_supports()`, `minimal_cut_witnesses()` (minimal hitting sets, computed as the
+lattice dual `⊗_T ⊕_{x∈T} atom(x)`), and `eval_in(valuation)` (the homomorphism into
+any distributive-lattice semiring, e.g. `EpistemicGrade`).
+
+`try_atom`, `try_from_terms`, `try_plus`, `try_times`, and `minimal_cut_witnesses` are
+resource-capped and fail closed with `E_LIMIT_EXCEEDED`: `MAX_WHY_TERMS` (1024)
+conjunctions, `MAX_WHY_FACTORS` (64) atoms per conjunction, `MAX_WHY_PAIRWISE` (65536)
+pairwise expansions checked before allocation, `MAX_WHY_ATOM_BYTES` (512). Caps apply
+after absorption and never truncate.
+
+### `IntegrityLevel` (Biba lattice)
+
+A strict total lattice, `join` = max, `meet` = min, `dominates(r)` ⇔ `self ≥ r`:
+
+```text
+untrusted_prose < code_comment < repo_code < owner_policy < compiler_ast
+```
+
+| `IntegritySink`      | `min_integrity` |
+|----------------------|-----------------|
+| `assert_claim`       | `repo_code`     |
+| `orth_boundary`      | `repo_code`     |
+| `vow_verdict`        | `owner_policy`  |
+| `tool_dispatch_args` | `owner_policy`  |
+| `cutover_action`     | `compiler_ast`  |
+
+`cutover_action` admits data iff it is intrinsically `compiler_ast` and unendorsed,
+or intrinsically `≥ owner_policy` and validly endorsed to `compiler_ast` (which
+requires `policy_authority = compiler_ast`, a hash-pinned deterministic verifier).
+
+**Robust declassification.** An `EndorsementProof { verifier_id, evidence_hash,
+endorsed_from, endorsed_to, policy_authority }` is valid iff `verifier_id` is a
+symbolic identifier (`[A-Za-z0-9][A-Za-z0-9_.:/-]*`, ≤ 128 bytes), `evidence_hash` is
+a valid hash pin (≥ 8 even lowercase hex digits, or `alg:hex`), and
+
+```text
+endorsed_to > endorsed_from
+policy_authority ≥ owner_policy
+policy_authority > endorsed_from
+policy_authority ≥ endorsed_to
+```
+
+so no level endorses itself and low-integrity data never authors its own
+declassification. The proof is validated structurally; authenticating its issuer is
+the host's duty (`check_flow_verified`), and proofs are never parsed from the wire.
+
+**`IntegrityEnvelope<T>`** = `{ payload, integrity, grade, endorsement }`.
+
+- `derive_from(other, combined)`: `integrity = self.integrity ⊓ other.integrity`,
+  `grade = self.grade ⊗ other.grade`, endorsement cleared.
+- `effective_integrity()`: error if `grade` is `Zero` or quarantined; with an
+  endorsement, error unless it is valid and `endorsed_from == integrity`, else
+  `endorsed_to`; without one, `untrusted_prose` if `grade` is hearsay-backed, else
+  `integrity`.
+- `check_flow(sink)`: succeeds iff the effective integrity dominates
+  `sink.min_integrity()` (and the `cutover_action` source rule holds).
+
+**Frames.** `classify_frame_integrity_from(frame, source)` yields
+`integrity = source ⊓ ceiling`: `untrusted_prose` for any `@hearsay` or `@foil`
+marker, any `@tally` with an invalid digest, an `@edit` / `@cutover` with a missing or
+malformed pin, or a header/`@err` `act=` contradiction; `code_comment` for
+`act=PETITION`; otherwise unrestricted. The grade is quarantined when the header count
+is `?` or non-zero or the frame carries quarantined evidence.
+`classify_frame_integrity` / `check_frame_integrity` use `source = repo_code`.
+
+### `E_INTEGRITY_VIOLATION`
+
+Every failed `check_flow` / `check_frame_integrity` returns
+`MarainError::IntegrityViolation { sink, required, actual, reason }`, whose symbolic
+code is `E_INTEGRITY_VIOLATION`. Sibling codes: `E_INVALID_ENDORSEMENT`
+(`EndorsementProof::validate`), `E_LIMIT_EXCEEDED`, `E_INVALID_PROVENANCE_ATOM`.
