@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use crate::atom::{
-    TextSink, write_atom_excluding_lead, write_atom_excluding_lead_and_reserved, write_atom_to,
-    write_file_atom_excluding_lead, write_file_atom_to, write_line_text_to, write_quoted_to,
+    TextSink, write_atom_excluding_lead, write_atom_excluding_lead_and_reserved,
+    write_file_atom_excluding_lead, write_line_text_to, write_quoted_to,
 };
 use crate::model::{
     AspectDigest, Confidence, Direction, Durability, EdgeGroup, EdgeUnit, EditFrame, EgoMap,
@@ -15,18 +15,26 @@ use crate::model::{
 
 use super::orth::format_canonical_float;
 
+/// Shared Marain-1 base lead-exclusion set for all bare atom slots (`?`, `*`, `%`).
+pub(super) const LEAD_V1_BASE: &[u8] = b"?*%";
 /// Disallowed leading ASCII bytes for top-level bare `sym.file` atoms in Marain-1.
-pub(super) const LEAD_TOP_FILE: &[u8] = b"#>-|_?*";
-/// Disallowed leading ASCII bytes for header task, nav root, leaf target, and absence scope.
-pub(super) const LEAD_SIGIL_ATOM: &[u8] = b"?*";
-/// Disallowed leading ASCII bytes for `@ego` `node.id` atoms (confidence strokes + ring prefix).
-pub(super) const LEAD_NODE_ID: &[u8] = b"=~+*%";
-/// Disallowed leading ASCII bytes for `@ego` focus and edge/cue atom endpoints (ring prefix).
-pub(super) const LEAD_EGO_REF: &[u8] = b"%";
+pub(super) const LEAD_TOP_FILE: &[u8] = b"#>-|_?*%";
+/// Disallowed leading ASCII bytes for `@ego` `node.id` atoms (confidence strokes + base sigils).
+pub(super) const LEAD_NODE_ID: &[u8] = b"=~+?*%";
 /// Reserved bare words for `@ego` edge `from` endpoint (cue prefix).
 pub(super) const RESERVED_EGO_FROM: &[&str] = &["next"];
-/// Disallowed leading ASCII bytes for absence marker `kind` (direction sigils).
-pub(super) const LEAD_ABS_KIND: &[u8] = b"<>";
+/// Disallowed leading ASCII bytes for absence marker `kind` (direction sigils + base sigils).
+pub(super) const LEAD_ABS_KIND: &[u8] = b"<>?*%";
+
+#[inline]
+fn write_v1_atom<W: TextSink>(out: &mut W, s: &str) {
+    write_atom_excluding_lead(out, s, LEAD_V1_BASE);
+}
+
+#[inline]
+fn write_v1_file_atom<W: TextSink>(out: &mut W, s: &str) {
+    write_file_atom_excluding_lead(out, s, LEAD_V1_BASE);
+}
 
 #[inline]
 fn push_u64<W: TextSink>(out: &mut W, mut n: u64) {
@@ -110,7 +118,7 @@ fn encode_atom_list<W: TextSink>(out: &mut W, items: &[String]) {
         if i > 0 {
             out.push(',');
         }
-        write_atom_to(out, item);
+        write_v1_atom(out, item);
     }
     out.push(']');
 }
@@ -134,7 +142,7 @@ pub(super) fn encode_v1_unchecked<W: TextSink>(out: &mut W, frame: &Frame) {
             query,
         } => {
             out.push_str("\n@not_found ");
-            write_atom_to(out, query);
+            write_v1_atom(out, query);
             if !*do_not_infer {
                 out.push_str(" do_not_infer=false");
             }
@@ -176,7 +184,7 @@ pub(super) fn encode_v1_unchecked<W: TextSink>(out: &mut W, frame: &Frame) {
 
 fn encode_v1_header<W: TextSink>(out: &mut W, h: &Header) {
     out.push_str("@1.0 ");
-    write_atom_excluding_lead(out, &h.task, LEAD_SIGIL_ATOM);
+    write_v1_atom(out, &h.task);
     if let Some(act) = h.illocution {
         out.push(' ');
         out.push_str(stance_sigil(act));
@@ -201,7 +209,7 @@ fn encode_v1_header<W: TextSink>(out: &mut W, h: &Header) {
     }
     if h.loop_signal.action != "ok" || h.loop_signal.hit_count != 1 {
         out.push_str(" loop=");
-        write_atom_to(out, &h.loop_signal.action);
+        write_v1_atom(out, &h.loop_signal.action);
         out.push('(');
         push_u64(out, h.loop_signal.hit_count);
         out.push(')');
@@ -223,10 +231,10 @@ fn encode_v1_symbol<W: TextSink>(out: &mut W, s: &SymbolRecord) {
     write_file_atom_excluding_lead(out, &s.file, LEAD_TOP_FILE);
     if let Some(sym) = &s.symbol {
         out.push(':');
-        write_atom_to(out, sym);
+        write_v1_atom(out, sym);
     }
     out.push_str(" [");
-    write_atom_to(out, &s.kind);
+    write_v1_atom(out, &s.kind);
     out.push_str(" L");
     push_u64(out, u64::from(s.start_line));
     out.push('-');
@@ -234,19 +242,19 @@ fn encode_v1_symbol<W: TextSink>(out: &mut W, s: &SymbolRecord) {
     out.push(']');
     if let Some(sig) = &s.sig_hash {
         out.push_str(" sig=");
-        write_atom_to(out, sig);
+        write_v1_atom(out, sig);
     }
     if let Some(body) = &s.body_hash {
         out.push_str(" body=");
-        write_atom_to(out, body);
+        write_v1_atom(out, body);
     }
     if let Some(doc) = &s.doc_hash {
         out.push_str(" doc=");
-        write_atom_to(out, doc);
+        write_v1_atom(out, doc);
     }
     if let Some(mk) = &s.match_kind {
         out.push_str(" match=");
-        write_atom_to(out, mk.as_str());
+        write_v1_atom(out, mk.as_str());
     }
     if s.quarantined {
         out.push_str(" quarantined");
@@ -278,7 +286,7 @@ fn encode_v1_symbol<W: TextSink>(out: &mut W, s: &SymbolRecord) {
 
 fn encode_v1_navigation<W: TextSink>(out: &mut W, nav: &NavFrame) {
     out.push_str("@ ");
-    write_atom_excluding_lead(out, &nav.root, LEAD_SIGIL_ATOM);
+    write_v1_atom(out, &nav.root);
     for group in &nav.groups {
         out.push('\n');
         encode_v1_edge_group(out, group);
@@ -304,7 +312,7 @@ fn encode_v1_edge_group<W: TextSink>(out: &mut W, group: &EdgeGroup) {
     out.push_str("  ");
     out.push_str(nav_arrow(group.provenance, group.direction));
     out.push(' ');
-    write_atom_to(out, &group.kind);
+    write_v1_atom(out, &group.kind);
     if omitted == 0 {
         if group.unit != EdgeUnit::Sites {
             out.push(' ');
@@ -325,7 +333,7 @@ fn encode_v1_edge_group<W: TextSink>(out: &mut W, group: &EdgeGroup) {
 }
 
 fn encode_v1_leaf<W: TextSink>(out: &mut W, edge: &NavEdge) {
-    write_atom_excluding_lead(out, &edge.target, LEAD_SIGIL_ATOM);
+    write_v1_atom(out, &edge.target);
     let cnt = edge.count.max(1);
     if cnt > 1 {
         out.push_str(" x");
@@ -343,20 +351,20 @@ fn encode_v1_leaf<W: TextSink>(out: &mut W, edge: &NavEdge) {
 
 fn encode_v1_edit<W: TextSink>(out: &mut W, edit: &EditFrame) {
     out.push_str("@edit ");
-    write_atom_to(out, &edit.symbol_id);
+    write_v1_atom(out, &edit.symbol_id);
     out.push(' ');
-    write_atom_to(out, &edit.patch_kind);
+    write_v1_atom(out, &edit.patch_kind);
     out.push_str(" sig=");
-    write_atom_to(out, &edit.expected_sig_hash);
+    write_v1_atom(out, &edit.expected_sig_hash);
     out.push_str(" body=");
-    write_atom_to(out, &edit.expected_body_hash);
+    write_v1_atom(out, &edit.expected_body_hash);
     if let Some(new_sig) = &edit.new_sig_hash {
         out.push_str(" new_sig=");
-        write_atom_to(out, new_sig);
+        write_v1_atom(out, new_sig);
     }
     if let Some(new_body) = &edit.new_body_hash {
         out.push_str(" new_body=");
-        write_atom_to(out, new_body);
+        write_v1_atom(out, new_body);
     }
     if let Some(cut) = &edit.cutover {
         out.push('\n');
@@ -370,24 +378,24 @@ fn encode_v1_edit<W: TextSink>(out: &mut W, edit: &EditFrame) {
 
 fn encode_v1_cutover<W: TextSink>(out: &mut W, cut: &StagedCutover) {
     out.push_str("@cutover ");
-    write_atom_to(out, &cut.staged_cutover_id);
+    write_v1_atom(out, &cut.staged_cutover_id);
     out.push(' ');
-    write_atom_to(out, &cut.symbol_id);
+    write_v1_atom(out, &cut.symbol_id);
     out.push(' ');
     out.push_str(cut.cutover_state.as_str());
     out.push_str(" sig=");
-    write_atom_to(out, &cut.signature_hash);
+    write_v1_atom(out, &cut.signature_hash);
     out.push_str(" body=");
-    write_atom_to(out, &cut.body_hash);
+    write_v1_atom(out, &cut.body_hash);
     out.push_str(" pre=");
-    write_atom_to(out, &cut.pre_hash);
+    write_v1_atom(out, &cut.pre_hash);
     out.push_str(" post=");
-    write_atom_to(out, &cut.post_hash);
+    write_v1_atom(out, &cut.post_hash);
 }
 
 fn encode_v1_ego_map<W: TextSink>(out: &mut W, ego: &EgoMap) {
     out.push_str("@ego ");
-    write_atom_excluding_lead(out, &ego.focus, LEAD_EGO_REF);
+    write_v1_atom(out, &ego.focus);
     let _ = write!(out, " hops={}", ego.max_hops);
     if ego.omitted_peers > 0 {
         let _ = write!(out, " omitted={}", ego.omitted_peers);
@@ -422,7 +430,7 @@ fn encode_v1_ego_map<W: TextSink>(out: &mut W, ego: &EgoMap) {
             out.push('%');
             push_u64(out, r as u64);
         } else {
-            write_atom_excluding_lead_and_reserved(out, &e.from, LEAD_EGO_REF, RESERVED_EGO_FROM);
+            write_atom_excluding_lead_and_reserved(out, &e.from, LEAD_V1_BASE, RESERVED_EGO_FROM);
         }
         out.push(' ');
         out.push_str(ego_arrow(e.provenance));
@@ -431,10 +439,10 @@ fn encode_v1_ego_map<W: TextSink>(out: &mut W, ego: &EgoMap) {
             out.push('%');
             push_u64(out, r as u64);
         } else {
-            write_atom_excluding_lead(out, &e.to, LEAD_EGO_REF);
+            write_v1_atom(out, &e.to);
         }
         out.push(' ');
-        write_atom_to(out, &e.kind);
+        write_v1_atom(out, &e.kind);
         if let Some(role) = e.role {
             out.push(' ');
             out.push_str(role.as_str());
@@ -451,30 +459,30 @@ fn encode_v1_ego_map<W: TextSink>(out: &mut W, ego: &EgoMap) {
             out.push('%');
             push_u64(out, r as u64);
         } else {
-            write_atom_excluding_lead(out, &cue.target, LEAD_EGO_REF);
+            write_v1_atom(out, &cue.target);
         }
         out.push(' ');
         push_u64(out, u64::from(cue.priority));
         out.push(' ');
-        write_atom_to(out, &cue.cue_code);
+        write_v1_atom(out, &cue.cue_code);
     }
 }
 
 fn write_federated_id<W: TextSink>(out: &mut W, id: &FederatedId) {
-    write_file_atom_to(out, &id.repo);
+    write_v1_file_atom(out, &id.repo);
     out.push_str("::");
-    write_file_atom_to(out, &id.pkg);
+    write_v1_file_atom(out, &id.pkg);
     out.push_str("::");
-    write_file_atom_to(out, &id.path);
+    write_v1_file_atom(out, &id.path);
     out.push(':');
-    write_atom_to(out, &id.sym);
+    write_v1_atom(out, &id.sym);
 }
 
 fn encode_v1_slice<W: TextSink>(out: &mut W, slice: &FederatedSlice) {
     let displayed = slice.entries.len();
     let total = slice.total_items.max(displayed);
     out.push_str("@slice ");
-    write_atom_to(out, &slice.slice_id);
+    write_v1_atom(out, &slice.slice_id);
     if slice.durability != Durability::Durable {
         out.push(' ');
         out.push_str(dur_sigil(slice.durability));
@@ -490,7 +498,7 @@ fn encode_v1_slice<W: TextSink>(out: &mut W, slice: &FederatedSlice) {
         out.push_str("\n  ");
         write_federated_id(out, &entry.id);
         out.push(' ');
-        write_atom_to(out, &entry.kind);
+        write_v1_atom(out, &entry.kind);
         if entry.confidence != Confidence::Exact {
             out.push(' ');
             out.push_str(conf_sigil(entry.confidence));
@@ -506,12 +514,12 @@ fn encode_v1_error<W: TextSink>(out: &mut W, err: &SymbolicError) {
     out.push_str("@err ");
     out.push_str(stance_sigil(err.illocution));
     out.push(' ');
-    write_atom_to(out, &err.code);
+    write_v1_atom(out, &err.code);
     out.push(' ');
     out.push_str(if err.retryable { "retry" } else { "final" });
     if let Some(sym) = &err.subject {
         out.push(' ');
-        write_atom_to(out, sym);
+        write_v1_atom(out, sym);
     }
 }
 
@@ -529,7 +537,7 @@ pub(super) fn encode_v1_aspect_to<W: TextSink>(out: &mut W, aspect: &AspectDiges
 
 fn encode_v1_strain<W: TextSink>(out: &mut W, strain: &Strain) {
     out.push_str("@strain ");
-    write_atom_to(out, &strain.subject);
+    write_v1_atom(out, &strain.subject);
     out.push(' ');
     out.push_str(&format_canonical_float(strain.score));
     out.push(' ');
@@ -547,31 +555,31 @@ fn encode_v1_strain<W: TextSink>(out: &mut W, strain: &Strain) {
 
 fn encode_v1_tally<W: TextSink>(out: &mut W, tally: &Tally) {
     out.push('#');
-    write_atom_to(out, &tally.tally_id);
+    write_v1_atom(out, &tally.tally_id);
     out.push(' ');
     out.push_str(tally.kind.as_str());
     out.push(' ');
-    write_atom_to(out, &tally.subject);
+    write_v1_atom(out, &tally.subject);
     out.push(' ');
-    write_atom_to(out, &tally.digest);
+    write_v1_atom(out, &tally.digest);
     if let Some(tool) = &tally.tool {
         out.push_str(" tool=");
-        write_atom_to(out, tool);
+        write_v1_atom(out, tool);
     }
     if let Some(run_id) = &tally.run_id {
         out.push_str(" run_id=");
-        write_atom_to(out, run_id);
+        write_v1_atom(out, run_id);
     }
 }
 
 fn encode_v1_hearsay<W: TextSink>(out: &mut W, hearsay: &Hearsay) {
     out.push_str("> ");
-    write_atom_to(out, &hearsay.subject);
+    write_v1_atom(out, &hearsay.subject);
     out.push(' ');
     write_quoted_to(out, &hearsay.claim);
     if let Some(source) = &hearsay.source {
         out.push_str(" source=");
-        write_atom_to(out, source);
+        write_v1_atom(out, source);
     }
 }
 
@@ -579,20 +587,20 @@ fn encode_v1_tremor<W: TextSink>(out: &mut W, tremor: &Tremor) {
     out.push_str("@tremor ");
     out.push_str(tremor.kind.as_str());
     out.push(' ');
-    write_atom_to(out, &tremor.subject);
+    write_v1_atom(out, &tremor.subject);
     out.push(' ');
     out.push_str(&format_canonical_float(tremor.value));
     if let Some(aspect) = &tremor.aspect_digest {
         out.push_str(" aspect=");
-        write_atom_to(out, aspect);
+        write_v1_atom(out, aspect);
     }
     if let Some(run_id) = &tremor.run_id {
         out.push_str(" run_id=");
-        write_atom_to(out, run_id);
+        write_v1_atom(out, run_id);
     }
     if let Some(model) = &tremor.model {
         out.push_str(" model=");
-        write_atom_to(out, model);
+        write_v1_atom(out, model);
     }
     if let Some(baseline) = tremor.baseline {
         out.push_str(" baseline=");
@@ -602,13 +610,13 @@ fn encode_v1_tremor<W: TextSink>(out: &mut W, tremor: &Tremor) {
 
 fn encode_v1_foil<W: TextSink>(out: &mut W, foil: &Foil) {
     out.push_str("@foil ");
-    write_atom_to(out, &foil.foil_id);
+    write_v1_atom(out, &foil.foil_id);
     out.push(' ');
-    write_atom_to(out, &foil.mutation_kind);
+    write_v1_atom(out, &foil.mutation_kind);
     out.push(' ');
-    write_atom_to(out, &foil.target_symbol);
+    write_v1_atom(out, &foil.target_symbol);
     out.push(' ');
-    write_atom_to(out, &foil.digest);
+    write_v1_atom(out, &foil.digest);
 }
 
 fn encode_v1_scoped_tail<W: TextSink>(
@@ -617,7 +625,7 @@ fn encode_v1_scoped_tail<W: TextSink>(
     direction: Option<Direction>,
     kind: Option<&str>,
 ) {
-    write_atom_excluding_lead(out, scope, LEAD_SIGIL_ATOM);
+    write_v1_atom(out, scope);
     if let Some(dir) = direction {
         out.push(' ');
         out.push_str(dir_sigil(dir));
@@ -660,30 +668,30 @@ fn encode_v1_marker<W: TextSink>(out: &mut W, marker: &Marker) {
             body_hash,
         } => {
             out.push_str("@quarantined ");
-            write_atom_to(out, sym);
+            write_v1_atom(out, sym);
             if let Some(sig) = sig_hash {
                 out.push_str(" sig=");
-                write_atom_to(out, sig);
+                write_v1_atom(out, sig);
             }
             if let Some(body) = body_hash {
                 out.push_str(" body=");
-                write_atom_to(out, body);
+                write_v1_atom(out, body);
             }
         }
         Marker::Stale { sym, reason } => {
             out.push_str("@stale ");
-            write_atom_to(out, sym);
+            write_v1_atom(out, sym);
             if let Some(r) = reason {
                 out.push_str(" reason=");
-                write_atom_to(out, r);
+                write_v1_atom(out, r);
             }
         }
         Marker::Suspended { sym, reason } => {
             out.push_str("@suspended ");
-            write_atom_to(out, sym);
+            write_v1_atom(out, sym);
             if let Some(r) = reason {
                 out.push_str(" reason=");
-                write_atom_to(out, r);
+                write_v1_atom(out, r);
             }
         }
         Marker::Tally(tally) => encode_v1_tally(out, tally),

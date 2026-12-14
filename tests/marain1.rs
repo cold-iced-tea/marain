@@ -839,4 +839,52 @@ fn marain1_stage3_bandit_bob_regressions() {
         "@1.0 \"?a\"\n@ \"*b\"\n  <= CALLS\n    \"*c\"\n- \"*b\""
     );
     assert_eq!(decode_orth(&sigil_wire).unwrap(), sigil_frame);
+
+    // Shared ?*% lead-exclusion set across ALL Marain-1 subject/scope/kind/file/focus slots
+    for bad_shared in [
+        "@1.0 a\n@not_found ?x",
+        "@1.0 a\n@not_found %1",
+        "@1.0 a\n@stale *x",
+        "@1.0 a\n#t1 tool_receipt ?x sha256:0123456789abcdef tool=t",
+        "@1.0 a\n@strain ?x 0.50 rising window=10 tremors=1 top=retry_pressure",
+        "@1.0 a\n@tremor retry_pressure ?x 1.00",
+        "@1.0 a\n@slice ?q",
+        "@1.0 a\n@slice s1\n  ?f::g::h:i j",
+        "@1.0 a\n@edit ?x replace sig=0123456789abcdef body=fedcba9876543210 new_body=1111111111111111",
+        "@1.0 a\n@ego b hops=1\n  %1 b 0\n  %2 c 1\n  %1 => %2 ?CALLS",
+        "@1.0 a\n@ego b hops=1\n  %1 b 0\n  %2 c 1\n  %1 => %2 CALLS\n  next %2 1 ?X",
+        "@1.0 a\n@ r\n  <= CALLS\n    %1",
+        "@1.0 a\n%1 [fn L1-2]",
+        "@1.0 a\n@ego *s.py hops=1\n  %1 \"*s.py\" 0",
+    ] {
+        assert!(
+            decode(bad_shared).is_err(),
+            "shared ?*% lead exclusion must reject unquoted: `{bad_shared}`"
+        );
+        assert!(
+            decode_orth(bad_shared).is_err(),
+            "decode_orth must reject unquoted: `{bad_shared}`"
+        );
+    }
+    // Quoted counterparts round-trip cleanly through decode_orth
+    for good_quoted in [
+        "@1.0 a\n@not_found \"?x\"",
+        "@1.0 a\n@not_found \"%1\"",
+        "@1.0 a\n@stale \"*x\"",
+        "@1.0 a\n#t1 tool_receipt \"?x\" sha256:0123456789abcdef tool=t",
+        "@1.0 a\n@strain \"?x\" 0.50 rising window=10 tremors=1 top=retry_pressure",
+        "@1.0 a\n@tremor retry_pressure \"?x\" 1.00",
+        "@1.0 a\n@slice \"?q\"",
+        "@1.0 a\n@slice s1\n  \"?f\"::g::h:i j",
+        "@1.0 a\n@edit \"?x\" replace sig=0123456789abcdef body=fedcba9876543210 new_body=1111111111111111",
+        "@1.0 a\n@ego b hops=1\n  %1 b 0\n  %2 c 1\n  %1 => %2 \"?CALLS\"",
+        "@1.0 a\n@ego b hops=1\n  %1 b 0\n  %2 c 1\n  %1 => %2 CALLS\n  next %2 1 \"?X\"",
+        "@1.0 a\n@ r\n  <= CALLS\n    \"%1\"",
+        "@1.0 a\n\"%1\" [fn L1-2]",
+        "@1.0 a\n@ego \"*s.py\" hops=1\n  %1 \"*s.py\" 0",
+    ] {
+        let f = decode_orth(good_quoted)
+            .unwrap_or_else(|e| panic!("quoted form must pass decode_orth: `{good_quoted}`: {e}"));
+        assert_eq!(encode_orth(&f).unwrap(), good_quoted);
+    }
 }

@@ -161,30 +161,26 @@ alias layer:
 Marain-1 uses Marain's base atom lexer plus slot-specific leading-character
 quoting so untrusted values can never masquerade as sigils or keywords:
 
-1. **Base unquoted atom**: Non-empty UTF-8 containing no ASCII whitespace,
-   C0/C1 control characters (`<= 0x1F`, `0x7F..=0x9F`), `U+2028`/`U+2029`,
-   invisible/BiDi format characters (`is_invisible_or_bidi_format`), or
-   delimiters ``"``, `\`, `[`, `]`, `(`, `)`, `,`; and **not starting with**
-   `@` or `!`.
-2. **File atom (`file_atom`)**: Base atom also excluding `:` anywhere.
-3. **Top-level symbol `file` (`file_atom_top`)**: A bare `file` atom MUST NOT
-   start with `#`, `>`, `-`, `|`, `_`, `?`, or `*`; values starting with any of
-   these are JSON-quoted.
-4. **Sigil-sensitive atom slots (`atom_sigil`)**: In `header.task`, `nav.root`,
-   `leaf.target`, and absence marker `scope` (`- `, `| `, `_ `), bare atoms
-   MUST NOT start with `?` or `*`; values starting with `?` or `*` are
-   JSON-quoted.
-5. **Ego node `id` (`atom_node`) and `@ego` `focus` (`atom_ref`)**: `node.id`
-   MUST NOT start with `=`, `~`, `+`, `*`, or `%`; `@ego` `focus` MUST NOT
-   start with `%`. Values starting with any of these are JSON-quoted.
-6. **Ego edge / cue endpoint (`atom_ref`)**: Declared nodes are referenced by
+1. **Base Marain-1 unquoted atom**: Non-empty UTF-8 containing no ASCII
+   whitespace, C0/C1 control characters (`<= 0x1F`, `0x7F..=0x9F`),
+   `U+2028`/`U+2029`, invisible/BiDi format characters
+   (`is_invisible_or_bidi_format`), or delimiters ``"``, `\`, `[`, `]`, `(`,
+   `)`, `,`; and **not starting with** `@`, `!`, `?`, `*`, or `%` (the shared
+   Marain-1 lead-exclusion set).
+2. **File atom (`file_atom`)**: Base Marain-1 atom also excluding `:` anywhere.
+3. **Top-level symbol `file` (`file_atom_top`)**: Base `file_atom` also
+   excluding leading `#`, `>`, `-`, `|`, `_` (top-level marker sigils).
+4. **Ego node `id` (`atom_node`)**: Base Marain-1 atom also excluding leading
+   `=`, `~`, `+` (the remaining confidence strokes; `*` and `%` are already
+   excluded by the base set).
+5. **Ego edge / cue endpoint (`atom_ref`)**: Declared nodes are referenced by
    1-based sequential ring index `%<ring>` (`%1`, `%2`, ..., `%N` in node
    declaration order, `1 <= N <= 256`; out-of-order, duplicate, or dangling
-   ring indices are rejected on decode). Undeclared atom endpoints MUST NOT
-   start with `%`, and an edge `from` atom MUST NOT be the bare keyword `next`
-   (must be quoted as `"next"`).
-7. **Absence marker `kind` (`atom_abs_kind`)**: MUST NOT start with `<` or `>`
-   (direction sigils); values starting with `<` or `>` are JSON-quoted.
+   ring indices are rejected on decode). Undeclared atom endpoints use the base
+   Marain-1 atom rule (which excludes leading `%`), and an edge `from` atom
+   MUST NOT be the bare keyword `next` (must be quoted as `"next"`).
+6. **Absence marker `kind` (`atom_abs_kind`)**: Base Marain-1 atom also
+   excluding leading `<` or `>` (direction sigils).
 8. **Hearsay claim**: Always emitted as a JSON-quoted string (`qstr`), never
    bare.
 9. **Single-line text (`line_text`, used for `signature` and `imp`)**: Unquoted

@@ -6,9 +6,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::atom::{
-    decode_atom_prefix, decode_atom_prefix_excluding_lead, decode_file_atom_prefix,
-    decode_file_atom_prefix_excluding_lead, decode_line_text, decode_quoted_prefix,
-    is_blank_or_invisible,
+    decode_atom_prefix_excluding_lead, decode_file_atom_prefix_excluding_lead, decode_line_text,
+    decode_quoted_prefix, is_blank_or_invisible,
 };
 use crate::error::DecodeError;
 use crate::limits::{
@@ -27,18 +26,64 @@ use crate::model::{
 };
 
 use super::decode::{
-    Cursor, expect_prefix, parse_bool_prefix, parse_nonneg_f64_prefix, parse_taint_list,
-    parse_u8_prefix, parse_u32_prefix, parse_u64_prefix, parse_unit_f64_prefix, parse_usize_prefix,
+    Cursor, expect_prefix, parse_bool_prefix, parse_nonneg_f64_prefix, parse_u8_prefix,
+    parse_u32_prefix, parse_u64_prefix, parse_unit_f64_prefix, parse_usize_prefix,
     require_decoded_hash_pin, require_decoded_pin,
 };
 use super::orth::{MatchSink, canonical_text_frame_bytes, contains_raw_line_break};
 use super::v1_encode::{
-    LEAD_ABS_KIND, LEAD_EGO_REF, LEAD_NODE_ID, LEAD_SIGIL_ATOM, LEAD_TOP_FILE, encode_v1_unchecked,
+    LEAD_ABS_KIND, LEAD_NODE_ID, LEAD_TOP_FILE, LEAD_V1_BASE, encode_v1_unchecked,
 };
 use super::validate::{
     check_frame_strings, validate_canonical_aspect_digest, validate_ego_reachability,
 };
 use super::{check_dec_limit, invalid_hash_pin_message};
+
+#[inline]
+fn decode_v1_atom_prefix(input: &str, line: usize) -> Result<(String, &str), DecodeError> {
+    decode_atom_prefix_excluding_lead(input, line, LEAD_V1_BASE)
+}
+
+#[inline]
+fn decode_v1_file_atom_prefix(input: &str, line: usize) -> Result<(String, &str), DecodeError> {
+    decode_file_atom_prefix_excluding_lead(input, line, LEAD_V1_BASE)
+}
+
+fn parse_taint_list_v1(input: &str, line: usize) -> Result<(Vec<String>, &str), DecodeError> {
+    let mut rest = expect_prefix(input, "[", line)?;
+    let mut labels = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(after_close) = rest.strip_prefix(']') {
+        return Ok((labels, after_close));
+    }
+    loop {
+        check_dec_limit("taint", labels.len() + 1, crate::limits::MAX_TAINT_LABELS)?;
+        let (lbl, r) = decode_v1_atom_prefix(rest, line)?;
+        if is_blank_or_invisible(&lbl) {
+            return Err(DecodeError::Syntax {
+                line,
+                message: "taint label must not be empty".to_owned(),
+            });
+        }
+        if !seen.insert(lbl.clone()) {
+            return Err(DecodeError::Syntax {
+                line,
+                message: format!("duplicate taint label `{lbl}`"),
+            });
+        }
+        labels.push(lbl);
+        if let Some(after_comma) = r.strip_prefix(',') {
+            rest = after_comma;
+        } else if let Some(after_close) = r.strip_prefix(']') {
+            return Ok((labels, after_close));
+        } else {
+            return Err(DecodeError::Syntax {
+                line,
+                message: "expected `,` or `]` in taint list".to_owned(),
+            });
+        }
+    }
+}
 
 fn is_v1_marker_line(line: &str) -> bool {
     line.starts_with("- ")
@@ -149,7 +194,7 @@ fn parse_atom_list_v1<'a>(
     }
     loop {
         check_dec_limit(field, items.len() + 1, max)?;
-        let (item, r) = decode_atom_prefix(rest, line)?;
+        let (item, r) = decode_v1_atom_prefix(rest, line)?;
         items.push(item);
         if let Some(after_comma) = r.strip_prefix(',') {
             rest = after_comma;
@@ -317,7 +362,7 @@ pub(super) fn decode_v1_frame(
 
 fn parse_v1_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
     let rest = expect_prefix(line, "@1.0 ", line_no)?;
-    let (task, mut rest) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_SIGIL_ATOM)?;
+    let (task, mut rest) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_V1_BASE)?;
     if is_blank_or_invisible(&task) {
         return Err(DecodeError::Syntax {
             line: line_no,
@@ -376,7 +421,7 @@ fn parse_v1_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
     }
 
     if let Some(v) = rest.strip_prefix(" loop=") {
-        let (action, r) = decode_atom_prefix(v, line_no)?;
+        let (action, r) = decode_v1_atom_prefix(v, line_no)?;
         if !is_valid_loop_action(&action) {
             return Err(DecodeError::Syntax {
                 line: line_no,
@@ -406,7 +451,7 @@ fn parse_v1_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
         } else {
             loop {
                 check_dec_limit("header.inv", inv.len() + 1, MAX_INV_CLAIMS)?;
-                let (claim, next_r) = decode_atom_prefix(r, line_no)?;
+                let (claim, next_r) = decode_v1_atom_prefix(r, line_no)?;
                 if is_blank_or_invisible(&claim) {
                     return Err(DecodeError::Syntax {
                         line: line_no,
@@ -472,14 +517,14 @@ fn parse_v1_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
         });
     }
     let (symbol, rest) = if let Some(after_colon) = rest.strip_prefix(':') {
-        let (sym, r) = decode_atom_prefix(after_colon, line_no)?;
+        let (sym, r) = decode_v1_atom_prefix(after_colon, line_no)?;
         require_decoded_pin("symbol.symbol", &sym, line_no)?;
         (Some(sym), r)
     } else {
         (None, rest)
     };
     let rest = expect_prefix(rest, " [", line_no)?;
-    let (kind, rest) = decode_atom_prefix(rest, line_no)?;
+    let (kind, rest) = decode_v1_atom_prefix(rest, line_no)?;
     if is_blank_or_invisible(&kind) {
         return Err(DecodeError::Syntax {
             line: line_no,
@@ -514,25 +559,25 @@ fn parse_v1_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
     let mut signature = None;
 
     if let Some(v) = rest.strip_prefix(" sig=") {
-        let (atom, r) = decode_atom_prefix(v, line_no)?;
+        let (atom, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_hash_pin("symbol.sig_hash", &atom, line_no)?;
         sig_hash = Some(atom);
         rest = r;
     }
     if let Some(v) = rest.strip_prefix(" body=") {
-        let (atom, r) = decode_atom_prefix(v, line_no)?;
+        let (atom, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_hash_pin("symbol.body_hash", &atom, line_no)?;
         body_hash = Some(atom);
         rest = r;
     }
     if let Some(v) = rest.strip_prefix(" doc=") {
-        let (atom, r) = decode_atom_prefix(v, line_no)?;
+        let (atom, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_hash_pin("symbol.doc_hash", &atom, line_no)?;
         doc_hash = Some(atom);
         rest = r;
     }
     if let Some(v) = rest.strip_prefix(" match=") {
-        let (atom, r) = decode_atom_prefix(v, line_no)?;
+        let (atom, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_pin("symbol.match_kind", &atom, line_no)?;
         match_kind = Some(MatchKind::from_atom(atom));
         rest = r;
@@ -645,7 +690,7 @@ fn parse_v1_navigation(cur: &mut Cursor<'_>) -> Result<NavFrame, DecodeError> {
         context: "reading Marain-1 navigation root",
     })?;
     let rest = expect_prefix(line, "@ ", line_no)?;
-    let (root, trailing) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_SIGIL_ATOM)?;
+    let (root, trailing) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_V1_BASE)?;
     if is_blank_or_invisible(&root) {
         return Err(DecodeError::Syntax {
             line: line_no,
@@ -707,7 +752,7 @@ fn parse_v1_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
     let rest = expect_prefix(line, "  ", hdr_ln)?;
     let (provenance, direction, rest) = parse_v1_nav_arrow(rest, hdr_ln)?;
     let rest = expect_prefix(rest, " ", hdr_ln)?;
-    let (kind, rest) = decode_atom_prefix(rest, hdr_ln)?;
+    let (kind, rest) = decode_v1_atom_prefix(rest, hdr_ln)?;
     if is_blank_or_invisible(&kind) {
         return Err(DecodeError::Syntax {
             line: hdr_ln,
@@ -821,7 +866,7 @@ fn parse_v1_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
 }
 
 fn parse_v1_leaf(input: &str, line: usize) -> Result<NavEdge, DecodeError> {
-    let (target, mut rest) = decode_atom_prefix_excluding_lead(input, line, LEAD_SIGIL_ATOM)?;
+    let (target, mut rest) = decode_atom_prefix_excluding_lead(input, line, LEAD_V1_BASE)?;
     if is_blank_or_invisible(&target) {
         return Err(DecodeError::Syntax {
             line,
@@ -854,7 +899,7 @@ fn parse_v1_leaf(input: &str, line: usize) -> Result<NavEdge, DecodeError> {
     if let Some(after_sp) = rest.strip_prefix(' ')
         && after_sp.starts_with('[')
     {
-        let (labels, r) = parse_taint_list(after_sp, line)?;
+        let (labels, r) = parse_taint_list_v1(after_sp, line)?;
         taint = labels;
         rest = r;
     }
@@ -876,7 +921,7 @@ fn parse_v1_leaf(input: &str, line: usize) -> Result<NavEdge, DecodeError> {
 
 fn parse_v1_not_found(line: &str, line_no: usize) -> Result<FrameBody, DecodeError> {
     let rest = expect_prefix(line, "@not_found ", line_no)?;
-    let (query, rest) = decode_atom_prefix(rest, line_no)?;
+    let (query, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("not_found.query", &query, line_no)?;
     let (do_not_infer, trailing) = if let Some(v) = rest.strip_prefix(" do_not_infer=") {
         parse_bool_prefix(v, "do_not_infer", line_no)?
@@ -900,10 +945,10 @@ fn parse_v1_edit(cur: &mut Cursor<'_>) -> Result<EditFrame, DecodeError> {
         context: "reading Marain-1 @edit",
     })?;
     let rest = expect_prefix(line, "@edit ", line_no)?;
-    let (symbol_id, rest) = decode_atom_prefix(rest, line_no)?;
+    let (symbol_id, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("symbol_id", &symbol_id, line_no)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (patch_kind, rest) = decode_atom_prefix(rest, line_no)?;
+    let (patch_kind, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("patch_kind", &patch_kind, line_no)?;
     let rest = rest
         .strip_prefix(" sig=")
@@ -911,7 +956,7 @@ fn parse_v1_edit(cur: &mut Cursor<'_>) -> Result<EditFrame, DecodeError> {
             line: line_no,
             field: "expected_sig_hash",
         })?;
-    let (expected_sig_hash, rest) = decode_atom_prefix(rest, line_no)?;
+    let (expected_sig_hash, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_hash_pin("expected_sig_hash", &expected_sig_hash, line_no)?;
     let rest = rest
         .strip_prefix(" body=")
@@ -919,19 +964,19 @@ fn parse_v1_edit(cur: &mut Cursor<'_>) -> Result<EditFrame, DecodeError> {
             line: line_no,
             field: "expected_body_hash",
         })?;
-    let (expected_body_hash, mut rest) = decode_atom_prefix(rest, line_no)?;
+    let (expected_body_hash, mut rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_hash_pin("expected_body_hash", &expected_body_hash, line_no)?;
 
     let mut new_sig_hash = None;
     let mut new_body_hash = None;
     if let Some(v) = rest.strip_prefix(" new_sig=") {
-        let (a, r) = decode_atom_prefix(v, line_no)?;
+        let (a, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_hash_pin("new_sig_hash", &a, line_no)?;
         new_sig_hash = Some(a);
         rest = r;
     }
     if let Some(v) = rest.strip_prefix(" new_body=") {
-        let (a, r) = decode_atom_prefix(v, line_no)?;
+        let (a, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_hash_pin("new_body_hash", &a, line_no)?;
         new_body_hash = Some(a);
         rest = r;
@@ -1079,13 +1124,13 @@ fn parse_v1_edit(cur: &mut Cursor<'_>) -> Result<EditFrame, DecodeError> {
 
 fn parse_v1_cutover(line: &str, line_no: usize) -> Result<StagedCutover, DecodeError> {
     let rest = expect_prefix(line, "@cutover ", line_no)?;
-    let (staged_cutover_id, rest) = decode_atom_prefix(rest, line_no)?;
+    let (staged_cutover_id, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("staged_cutover_id", &staged_cutover_id, line_no)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (symbol_id, rest) = decode_atom_prefix(rest, line_no)?;
+    let (symbol_id, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("symbol_id", &symbol_id, line_no)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (state_tok, rest) = decode_atom_prefix(rest, line_no)?;
+    let (state_tok, rest) = decode_v1_atom_prefix(rest, line_no)?;
     let cutover_state = CutoverState::parse(&state_tok).ok_or_else(|| DecodeError::Syntax {
         line: line_no,
         message: format!("unknown cutover state `{state_tok}`"),
@@ -1097,7 +1142,7 @@ fn parse_v1_cutover(line: &str, line_no: usize) -> Result<StagedCutover, DecodeE
             line: line_no,
             field: "signature_hash",
         })?;
-    let (signature_hash, rest) = decode_atom_prefix(rest, line_no)?;
+    let (signature_hash, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_hash_pin("signature_hash", &signature_hash, line_no)?;
 
     let rest = rest
@@ -1106,7 +1151,7 @@ fn parse_v1_cutover(line: &str, line_no: usize) -> Result<StagedCutover, DecodeE
             line: line_no,
             field: "body_hash",
         })?;
-    let (body_hash, rest) = decode_atom_prefix(rest, line_no)?;
+    let (body_hash, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_hash_pin("body_hash", &body_hash, line_no)?;
 
     let rest = rest
@@ -1115,7 +1160,7 @@ fn parse_v1_cutover(line: &str, line_no: usize) -> Result<StagedCutover, DecodeE
             line: line_no,
             field: "pre_hash",
         })?;
-    let (pre_hash, rest) = decode_atom_prefix(rest, line_no)?;
+    let (pre_hash, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_hash_pin("pre_hash", &pre_hash, line_no)?;
 
     let rest = rest
@@ -1124,7 +1169,7 @@ fn parse_v1_cutover(line: &str, line_no: usize) -> Result<StagedCutover, DecodeE
             line: line_no,
             field: "post_hash",
         })?;
-    let (post_hash, trailing) = decode_atom_prefix(rest, line_no)?;
+    let (post_hash, trailing) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_hash_pin("post_hash", &post_hash, line_no)?;
     if !trailing.is_empty() {
         return Err(DecodeError::Syntax {
@@ -1173,7 +1218,7 @@ fn parse_v1_ego_ref<'a>(
         Ok((id.clone(), rest))
     } else {
         let was_quoted = input.starts_with('"');
-        let (atom, rest) = decode_atom_prefix_excluding_lead(input, line, LEAD_EGO_REF)?;
+        let (atom, rest) = decode_atom_prefix_excluding_lead(input, line, LEAD_V1_BASE)?;
         if forbid_bare_next && !was_quoted && atom == "next" {
             return Err(DecodeError::Syntax {
                 line,
@@ -1190,7 +1235,7 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
         context: "reading Marain-1 @ego",
     })?;
     let rest = expect_prefix(line, "@ego ", hdr_ln)?;
-    let (focus, rest) = decode_atom_prefix_excluding_lead(rest, hdr_ln, LEAD_EGO_REF)?;
+    let (focus, rest) = decode_atom_prefix_excluding_lead(rest, hdr_ln, LEAD_V1_BASE)?;
     require_decoded_pin("ego.focus", &focus, hdr_ln)?;
     let rest = expect_prefix(rest, " hops=", hdr_ln)?;
     let (max_hops, rest) = parse_u8_prefix(rest, "ego.hops", hdr_ln)?;
@@ -1355,7 +1400,7 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
         let (to, r) = parse_v1_ego_ref(r, ln, &node_rings, false)?;
         require_decoded_pin("ego.edge.to", &to, ln)?;
         let r = expect_prefix(r, " ", ln)?;
-        let (kind, mut r) = decode_atom_prefix(r, ln)?;
+        let (kind, mut r) = decode_v1_atom_prefix(r, ln)?;
         require_decoded_pin("ego.edge.kind", &kind, ln)?;
         let mut role = None;
         let mut taint = Vec::new();
@@ -1368,7 +1413,7 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
         if let Some(after_sp) = r.strip_prefix(' ')
             && after_sp.starts_with('[')
         {
-            let (labels, next_r) = parse_taint_list(after_sp, ln)?;
+            let (labels, next_r) = parse_taint_list_v1(after_sp, ln)?;
             taint = labels;
             r = next_r;
         }
@@ -1425,7 +1470,7 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
         let r = expect_prefix(r, " ", ln)?;
         let (priority, r) = parse_u8_prefix(r, "ego.cue.prio", ln)?;
         let r = expect_prefix(r, " ", ln)?;
-        let (cue_code, trailing) = decode_atom_prefix(r, ln)?;
+        let (cue_code, trailing) = decode_v1_atom_prefix(r, ln)?;
         require_decoded_pin("ego.cue.code", &cue_code, ln)?;
         if !trailing.is_empty() {
             return Err(DecodeError::Syntax {
@@ -1486,7 +1531,7 @@ fn parse_v1_slice(cur: &mut Cursor<'_>) -> Result<FederatedSlice, DecodeError> {
         context: "reading Marain-1 @slice",
     })?;
     let rest = expect_prefix(line, "@slice ", hdr_ln)?;
-    let (slice_id, mut rest) = decode_atom_prefix(rest, hdr_ln)?;
+    let (slice_id, mut rest) = decode_v1_atom_prefix(rest, hdr_ln)?;
     require_decoded_pin("slice.id", &slice_id, hdr_ln)?;
 
     let mut durability = Durability::Durable;
@@ -1528,19 +1573,19 @@ fn parse_v1_slice(cur: &mut Cursor<'_>) -> Result<FederatedSlice, DecodeError> {
         let (ln, entry_line) = cur.next_line().unwrap();
         check_dec_limit("slice.entries", entries.len() + 1, MAX_SLICE_ENTRIES)?;
         let r = expect_prefix(entry_line, "  ", ln)?;
-        let (repo, r) = decode_file_atom_prefix(r, ln)?;
+        let (repo, r) = decode_v1_file_atom_prefix(r, ln)?;
         require_decoded_pin("slice.entry.repo", &repo, ln)?;
         let r = expect_prefix(r, "::", ln)?;
-        let (pkg, r) = decode_file_atom_prefix(r, ln)?;
+        let (pkg, r) = decode_v1_file_atom_prefix(r, ln)?;
         require_decoded_pin("slice.entry.pkg", &pkg, ln)?;
         let r = expect_prefix(r, "::", ln)?;
-        let (path, r) = decode_file_atom_prefix(r, ln)?;
+        let (path, r) = decode_v1_file_atom_prefix(r, ln)?;
         require_decoded_pin("slice.entry.path", &path, ln)?;
         let r = expect_prefix(r, ":", ln)?;
-        let (sym, r) = decode_atom_prefix(r, ln)?;
+        let (sym, r) = decode_v1_atom_prefix(r, ln)?;
         require_decoded_pin("slice.entry.sym", &sym, ln)?;
         let r = expect_prefix(r, " ", ln)?;
-        let (kind, mut r) = decode_atom_prefix(r, ln)?;
+        let (kind, mut r) = decode_v1_atom_prefix(r, ln)?;
         require_decoded_pin("slice.entry.kind", &kind, ln)?;
 
         let mut entry_conf = Confidence::Exact;
@@ -1622,7 +1667,7 @@ fn parse_v1_error(line: &str, line_no: usize) -> Result<SymbolicError, DecodeErr
         let raw = rest.split_whitespace().next().unwrap_or(rest).to_owned();
         return Err(DecodeError::InvalidIllocution { line: line_no, raw });
     };
-    let (code, rest) = decode_atom_prefix(rest, line_no)?;
+    let (code, rest) = decode_v1_atom_prefix(rest, line_no)?;
     if !is_valid_symbolic_error_code(&code) {
         return Err(DecodeError::InvalidErrorCode {
             line: line_no,
@@ -1645,7 +1690,7 @@ fn parse_v1_error(line: &str, line_no: usize) -> Result<SymbolicError, DecodeErr
         });
     };
     let (subject, trailing) = if let Some(after_sp) = rest.strip_prefix(' ') {
-        let (s, r) = decode_atom_prefix(after_sp, line_no)?;
+        let (s, r) = decode_v1_atom_prefix(after_sp, line_no)?;
         require_decoded_pin("error.subject", &s, line_no)?;
         (Some(s), r)
     } else {
@@ -1714,13 +1759,13 @@ pub(super) fn parse_v1_aspect(line: &str, line_no: usize) -> Result<AspectDigest
 
 fn parse_v1_strain(line: &str, line_no: usize) -> Result<Strain, DecodeError> {
     let rest = expect_prefix(line, "@strain ", line_no)?;
-    let (subject, rest) = decode_atom_prefix(rest, line_no)?;
+    let (subject, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("strain.subject", &subject, line_no)?;
     check_dec_limit("strain.subject", subject.len(), MAX_TREMOR_FIELD_BYTES)?;
     let rest = expect_prefix(rest, " ", line_no)?;
     let (score, rest) = parse_unit_f64_prefix(rest, "strain.score", line_no)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (trend_tok, rest) = decode_atom_prefix(rest, line_no)?;
+    let (trend_tok, rest) = decode_v1_atom_prefix(rest, line_no)?;
     let trend = StrainTrend::parse(&trend_tok).ok_or_else(|| DecodeError::Syntax {
         line: line_no,
         message: format!("unknown strain trend `{trend_tok}`"),
@@ -1750,7 +1795,7 @@ fn parse_v1_strain(line: &str, line_no: usize) -> Result<Strain, DecodeError> {
         });
     }
     let (top_kind, trailing) = if let Some(v) = rest.strip_prefix(" top=") {
-        let (tok, r) = decode_atom_prefix(v, line_no)?;
+        let (tok, r) = decode_v1_atom_prefix(v, line_no)?;
         let kind = TremorKind::parse(&tok).ok_or_else(|| DecodeError::Syntax {
             line: line_no,
             message: format!("unknown strain top kind `{tok}`"),
@@ -1802,7 +1847,7 @@ fn parse_v1_scoped_tail(
     rest: &str,
     line_no: usize,
 ) -> Result<(String, Option<Direction>, Option<String>), DecodeError> {
-    let (scope, mut rest) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_SIGIL_ATOM)?;
+    let (scope, mut rest) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_V1_BASE)?;
     require_decoded_pin("marker.scope", &scope, line_no)?;
     let mut direction = None;
     let mut kind = None;
@@ -1855,18 +1900,18 @@ fn parse_v1_marker(line: &str, line_no: usize) -> Result<Marker, DecodeError> {
             kind,
         })
     } else if let Some(rest) = line.strip_prefix("@quarantined ") {
-        let (sym, mut rest) = decode_atom_prefix(rest, line_no)?;
+        let (sym, mut rest) = decode_v1_atom_prefix(rest, line_no)?;
         require_decoded_pin("marker.sym", &sym, line_no)?;
         let mut sig_hash = None;
         let mut body_hash = None;
         if let Some(v) = rest.strip_prefix(" sig=") {
-            let (a, r) = decode_atom_prefix(v, line_no)?;
+            let (a, r) = decode_v1_atom_prefix(v, line_no)?;
             require_decoded_hash_pin("marker.sig_hash", &a, line_no)?;
             sig_hash = Some(a);
             rest = r;
         }
         if let Some(v) = rest.strip_prefix(" body=") {
-            let (a, r) = decode_atom_prefix(v, line_no)?;
+            let (a, r) = decode_v1_atom_prefix(v, line_no)?;
             require_decoded_hash_pin("marker.body_hash", &a, line_no)?;
             body_hash = Some(a);
             rest = r;
@@ -1908,10 +1953,10 @@ fn parse_v1_freeze_tail(
     rest: &str,
     line_no: usize,
 ) -> Result<(String, Option<String>), DecodeError> {
-    let (sym, rest) = decode_atom_prefix(rest, line_no)?;
+    let (sym, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("marker.sym", &sym, line_no)?;
     let (reason, trailing) = if let Some(v) = rest.strip_prefix(" reason=") {
-        let (r_val, r) = decode_atom_prefix(v, line_no)?;
+        let (r_val, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_pin("marker.reason", &r_val, line_no)?;
         (Some(r_val), r)
     } else {
@@ -1927,21 +1972,21 @@ fn parse_v1_freeze_tail(
 }
 
 fn parse_v1_tally(rest: &str, line_no: usize) -> Result<Tally, DecodeError> {
-    let (tally_id, rest) = decode_atom_prefix(rest, line_no)?;
+    let (tally_id, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("tally.id", &tally_id, line_no)?;
     check_dec_limit("tally.id", tally_id.len(), MAX_TREMOR_FIELD_BYTES)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (kind_tok, rest) = decode_atom_prefix(rest, line_no)?;
+    let (kind_tok, rest) = decode_v1_atom_prefix(rest, line_no)?;
     let kind = TallyKind::parse(&kind_tok).ok_or_else(|| DecodeError::Syntax {
         line: line_no,
         message: format!("unknown tally kind `{kind_tok}`"),
     })?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (subject, rest) = decode_atom_prefix(rest, line_no)?;
+    let (subject, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("tally.subject", &subject, line_no)?;
     check_dec_limit("tally.subject", subject.len(), MAX_TREMOR_FIELD_BYTES)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (digest, mut rest) = decode_atom_prefix(rest, line_no)?;
+    let (digest, mut rest) = decode_v1_atom_prefix(rest, line_no)?;
     if !is_valid_tally_digest(&digest) {
         return Err(DecodeError::InvalidTallyDigest {
             line: line_no,
@@ -1951,14 +1996,14 @@ fn parse_v1_tally(rest: &str, line_no: usize) -> Result<Tally, DecodeError> {
     let mut tool = None;
     let mut run_id = None;
     if let Some(v) = rest.strip_prefix(" tool=") {
-        let (t, r) = decode_atom_prefix(v, line_no)?;
+        let (t, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_pin("tally.tool", &t, line_no)?;
         check_dec_limit("tally.tool", t.len(), MAX_TREMOR_FIELD_BYTES)?;
         tool = Some(t);
         rest = r;
     }
     if let Some(v) = rest.strip_prefix(" run_id=") {
-        let (rid, r) = decode_atom_prefix(v, line_no)?;
+        let (rid, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_pin("tally.run_id", &rid, line_no)?;
         check_dec_limit("tally.run_id", rid.len(), MAX_TREMOR_FIELD_BYTES)?;
         run_id = Some(rid);
@@ -2013,7 +2058,7 @@ fn parse_v1_tally(rest: &str, line_no: usize) -> Result<Tally, DecodeError> {
 }
 
 fn parse_v1_hearsay(rest: &str, line_no: usize) -> Result<Hearsay, DecodeError> {
-    let (subject, rest) = decode_atom_prefix(rest, line_no)?;
+    let (subject, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("hearsay.subject", &subject, line_no)?;
     check_dec_limit("hearsay.subject", subject.len(), MAX_TREMOR_FIELD_BYTES)?;
     let rest = expect_prefix(rest, " ", line_no)?;
@@ -2021,7 +2066,7 @@ fn parse_v1_hearsay(rest: &str, line_no: usize) -> Result<Hearsay, DecodeError> 
     require_decoded_pin("hearsay.claim", &claim, line_no)?;
     check_dec_limit("hearsay.claim", claim.len(), MAX_TREMOR_FIELD_BYTES)?;
     let (source, trailing) = if let Some(v) = rest.strip_prefix(" source=") {
-        let (s, r) = decode_atom_prefix(v, line_no)?;
+        let (s, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_pin("hearsay.source", &s, line_no)?;
         check_dec_limit("hearsay.source", s.len(), MAX_TREMOR_FIELD_BYTES)?;
         (Some(s), r)
@@ -2043,13 +2088,13 @@ fn parse_v1_hearsay(rest: &str, line_no: usize) -> Result<Hearsay, DecodeError> 
 
 fn parse_v1_tremor(line: &str, line_no: usize) -> Result<Tremor, DecodeError> {
     let rest = expect_prefix(line, "@tremor ", line_no)?;
-    let (kind_tok, rest) = decode_atom_prefix(rest, line_no)?;
+    let (kind_tok, rest) = decode_v1_atom_prefix(rest, line_no)?;
     let kind = TremorKind::parse(&kind_tok).ok_or_else(|| DecodeError::Syntax {
         line: line_no,
         message: format!("unknown tremor kind `{kind_tok}`"),
     })?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (subject, rest) = decode_atom_prefix(rest, line_no)?;
+    let (subject, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("tremor.subject", &subject, line_no)?;
     check_dec_limit("tremor.subject", subject.len(), MAX_TREMOR_FIELD_BYTES)?;
     let rest = expect_prefix(rest, " ", line_no)?;
@@ -2061,7 +2106,7 @@ fn parse_v1_tremor(line: &str, line_no: usize) -> Result<Tremor, DecodeError> {
     let mut baseline = None;
 
     if let Some(v) = rest.strip_prefix(" aspect=") {
-        let (a, r) = decode_atom_prefix(v, line_no)?;
+        let (a, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_pin("tremor.aspect", &a, line_no)?;
         check_dec_limit("tremor.aspect", a.len(), MAX_ASPECT_COMPACT_BYTES)?;
         validate_canonical_aspect_digest(&a).map_err(|e| DecodeError::Syntax {
@@ -2072,14 +2117,14 @@ fn parse_v1_tremor(line: &str, line_no: usize) -> Result<Tremor, DecodeError> {
         rest = r;
     }
     if let Some(v) = rest.strip_prefix(" run_id=") {
-        let (rid, r) = decode_atom_prefix(v, line_no)?;
+        let (rid, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_pin("tremor.run_id", &rid, line_no)?;
         check_dec_limit("tremor.run_id", rid.len(), MAX_TREMOR_FIELD_BYTES)?;
         run_id = Some(rid);
         rest = r;
     }
     if let Some(v) = rest.strip_prefix(" model=") {
-        let (m, r) = decode_atom_prefix(v, line_no)?;
+        let (m, r) = decode_v1_atom_prefix(v, line_no)?;
         require_decoded_pin("tremor.model", &m, line_no)?;
         check_dec_limit("tremor.model", m.len(), MAX_TREMOR_FIELD_BYTES)?;
         model = Some(m);
@@ -2109,7 +2154,7 @@ fn parse_v1_tremor(line: &str, line_no: usize) -> Result<Tremor, DecodeError> {
 
 fn parse_v1_foil(line: &str, line_no: usize) -> Result<Foil, DecodeError> {
     let rest = expect_prefix(line, "@foil ", line_no)?;
-    let (foil_id, rest) = decode_atom_prefix(rest, line_no)?;
+    let (foil_id, rest) = decode_v1_atom_prefix(rest, line_no)?;
     if is_blank_or_invisible(&foil_id) {
         return Err(DecodeError::InvalidFoil {
             line: line_no,
@@ -2118,7 +2163,7 @@ fn parse_v1_foil(line: &str, line_no: usize) -> Result<Foil, DecodeError> {
     }
     check_dec_limit("foil.id", foil_id.len(), MAX_TREMOR_FIELD_BYTES)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (mutation_kind, rest) = decode_atom_prefix(rest, line_no)?;
+    let (mutation_kind, rest) = decode_v1_atom_prefix(rest, line_no)?;
     if is_blank_or_invisible(&mutation_kind) {
         return Err(DecodeError::InvalidFoil {
             line: line_no,
@@ -2127,7 +2172,7 @@ fn parse_v1_foil(line: &str, line_no: usize) -> Result<Foil, DecodeError> {
     }
     check_dec_limit("foil.kind", mutation_kind.len(), MAX_TREMOR_FIELD_BYTES)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (target_symbol, rest) = decode_atom_prefix(rest, line_no)?;
+    let (target_symbol, rest) = decode_v1_atom_prefix(rest, line_no)?;
     if is_blank_or_invisible(&target_symbol) {
         return Err(DecodeError::InvalidFoil {
             line: line_no,
@@ -2136,7 +2181,7 @@ fn parse_v1_foil(line: &str, line_no: usize) -> Result<Foil, DecodeError> {
     }
     check_dec_limit("foil.target", target_symbol.len(), MAX_TREMOR_FIELD_BYTES)?;
     let rest = expect_prefix(rest, " ", line_no)?;
-    let (digest, trailing) = decode_atom_prefix(rest, line_no)?;
+    let (digest, trailing) = decode_v1_atom_prefix(rest, line_no)?;
     if !is_valid_tally_digest(&digest) {
         return Err(DecodeError::InvalidFoil {
             line: line_no,
