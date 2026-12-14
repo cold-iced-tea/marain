@@ -1,7 +1,95 @@
 use std::fmt;
 
+use crate::integrity::{IntegrityLevel, IntegritySink};
+
 /// Symbolic error code emitted on strict `orth` cloister boundary violations (Pitch #6 Threat 4).
 pub const E_ORTH_VIOLATION: &str = "E_ORTH_VIOLATION";
+
+/// Symbolic error code emitted on Biba integrity / robust-declassification violations
+/// ([`MarainError::IntegrityViolation`]).
+pub const E_INTEGRITY_VIOLATION: &str = "E_INTEGRITY_VIOLATION";
+/// Symbolic error code for a structurally invalid [`crate::EndorsementProof`].
+pub const E_INVALID_ENDORSEMENT: &str = "E_INVALID_ENDORSEMENT";
+/// Symbolic error code for an algebraic resource cap breach (provenance terms, factors, taint).
+pub const E_LIMIT_EXCEEDED: &str = "E_LIMIT_EXCEEDED";
+/// Symbolic error code for an invalid provenance atom identifier.
+pub const E_INVALID_PROVENANCE_ATOM: &str = "E_INVALID_PROVENANCE_ATOM";
+
+/// Errors produced by the checked algebraic layer: the provenance semirings
+/// ([`crate::semiring`]) and the Biba integrity lattice ([`crate::integrity`]).
+///
+/// Every variant maps to a strictly symbolic code via [`MarainError::code`]
+/// (each satisfies [`crate::is_valid_symbolic_error_code`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MarainError {
+    /// A checked semiring operation exceeded an explicit resource cap (`E_LIMIT_EXCEEDED`).
+    LimitExceeded {
+        field: &'static str,
+        actual: usize,
+        max: usize,
+    },
+    /// A provenance atom identifier was empty, oversized, or carried control characters
+    /// (`E_INVALID_PROVENANCE_ATOM`).
+    InvalidProvenanceAtom { reason: String },
+    /// An [`crate::EndorsementProof`] failed structural or robust-declassification
+    /// validation (`E_INVALID_ENDORSEMENT`).
+    InvalidEndorsement { reason: String },
+    /// Biba noninterference violation (`E_INTEGRITY_VIOLATION`): data could not be shown
+    /// to dominate the integrity a sink requires. `sink` / `required` are `None` when the
+    /// failure arose while computing an effective integrity level outside any sink check.
+    IntegrityViolation {
+        sink: Option<IntegritySink>,
+        required: Option<IntegrityLevel>,
+        actual: IntegrityLevel,
+        reason: String,
+    },
+}
+
+impl MarainError {
+    /// Strictly symbolic error code for this error (zero natural-language prose).
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::LimitExceeded { .. } => E_LIMIT_EXCEEDED,
+            Self::InvalidProvenanceAtom { .. } => E_INVALID_PROVENANCE_ATOM,
+            Self::InvalidEndorsement { .. } => E_INVALID_ENDORSEMENT,
+            Self::IntegrityViolation { .. } => E_INTEGRITY_VIOLATION,
+        }
+    }
+}
+
+impl fmt::Display for MarainError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LimitExceeded { field, actual, max } => {
+                write!(f, "{E_LIMIT_EXCEEDED}: `{field}`: {actual} > {max}")
+            }
+            Self::InvalidProvenanceAtom { reason } => {
+                write!(f, "{E_INVALID_PROVENANCE_ATOM}: {reason}")
+            }
+            Self::InvalidEndorsement { reason } => {
+                write!(f, "{E_INVALID_ENDORSEMENT}: {reason}")
+            }
+            Self::IntegrityViolation {
+                sink,
+                required,
+                actual,
+                reason,
+            } => {
+                write!(f, "{E_INTEGRITY_VIOLATION}: integrity={}", actual.as_str())?;
+                if let Some(sink) = sink {
+                    write!(f, " sink={}", sink.as_str())?;
+                }
+                if let Some(required) = required {
+                    write!(f, " required={}", required.as_str())?;
+                }
+                write!(f, ": {reason}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for MarainError {}
 
 /// Errors produced when decoding a Marain wire frame (text or binary IPC).
 #[derive(Debug, Clone, PartialEq, Eq)]

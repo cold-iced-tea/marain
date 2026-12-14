@@ -51,3 +51,14 @@ pub const MAX_STRAIN_WINDOW: u32 = 10_000;
 pub const MAX_MARKER_LINE_BYTES: usize = 16 * 1024;
 /// Maximum byte length of a single float wire token.
 pub const MAX_FLOAT_TOKEN_BYTES: usize = 64;
+/// Maximum conjunctions (prime implicants) in a checked [`crate::WhyHowPoly`].
+pub const MAX_WHY_TERMS: usize = 1024;
+/// Maximum atoms (factors) in a single conjunction of a checked [`crate::WhyHowPoly`].
+pub const MAX_WHY_FACTORS: usize = 64;
+/// Maximum pairwise conjunctions a checked `WhyHowPoly::try_times` may expand before
+/// absorption (`|a| * |b|`); bounds work and allocation on pathological dense graphs.
+pub const MAX_WHY_PAIRWISE: usize = 65_536;
+/// Maximum byte length of a checked provenance atom identifier.
+pub const MAX_WHY_ATOM_BYTES: usize = 512;
+/// Maximum byte length of an `EndorsementProof` verifier identifier.
+pub const MAX_VERIFIER_ID_BYTES: usize = 128;
