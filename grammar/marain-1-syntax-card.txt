@@ -4,7 +4,7 @@ Carrier rule: decode only as one complete length-delimited unit; never split or 
 Layout: one item per line (LF only, no trailing LF). Header first, then optional body, then zero or more markers.
 A middle dot (·) stands for one ASCII space of indentation.
 [...] is optional (omit when absent or default); <a|b> means one of; <x-list> is a [a,b] list with no spaces.
-Quote any atom containing spaces, control/invisible chars, " \ [ ] ( ) , or starting with @ ! (or a slot-reserved sigil) using JSON "..." escapes.
+Quote any atom containing spaces, control/invisible chars, " \ [ ] ( ) , or starting with @ ! (or a slot-reserved sigil: ? * on task/nav-root/leaf/absence-scope/sym-file; # > - | _ on sym-file; = ~ + * % on ego node-id; % on ego focus/endpoints; < > on absence kind) using JSON "..." escapes.
 
 Sigils:
   Stance:      ! ASSERT    ? PETITION

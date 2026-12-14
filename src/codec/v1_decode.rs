@@ -31,8 +31,10 @@ use super::decode::{
     parse_u8_prefix, parse_u32_prefix, parse_u64_prefix, parse_unit_f64_prefix, parse_usize_prefix,
     require_decoded_hash_pin, require_decoded_pin,
 };
-use super::orth::{canonical_text_frame_bytes, contains_raw_line_break};
-use super::v1_encode::{LEAD_ABS_KIND, LEAD_EGO_REF, LEAD_NODE_ID, LEAD_TOP_FILE};
+use super::orth::{MatchSink, canonical_text_frame_bytes, contains_raw_line_break};
+use super::v1_encode::{
+    LEAD_ABS_KIND, LEAD_EGO_REF, LEAD_NODE_ID, LEAD_SIGIL_ATOM, LEAD_TOP_FILE, encode_v1_unchecked,
+};
 use super::validate::{
     check_frame_strings, validate_canonical_aspect_digest, validate_ego_reachability,
 };
@@ -296,12 +298,26 @@ pub(super) fn decode_v1_frame(
         let bin_bytes = crate::binary::canonical_binary_frame_bytes(&frame);
         check_dec_limit("binary.frame.bytes", bin_bytes, MAX_FRAME_BYTES)?;
     }
+
+    // Strict canonicality: Marain-1 decode() accepts only canonical byte-for-byte encodings.
+    let mut matcher = MatchSink {
+        expected: input.as_bytes(),
+        pos: 0,
+        matched: true,
+    };
+    encode_v1_unchecked(&mut matcher, &frame);
+    if !matcher.matched || matcher.pos != input.len() {
+        return Err(DecodeError::Syntax {
+            line: line_no,
+            message: "non-canonical Marain-1 encoding".to_owned(),
+        });
+    }
     Ok(frame)
 }
 
 fn parse_v1_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
     let rest = expect_prefix(line, "@1.0 ", line_no)?;
-    let (task, mut rest) = decode_atom_prefix(rest, line_no)?;
+    let (task, mut rest) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_SIGIL_ATOM)?;
     if is_blank_or_invisible(&task) {
         return Err(DecodeError::Syntax {
             line: line_no,
@@ -629,7 +645,7 @@ fn parse_v1_navigation(cur: &mut Cursor<'_>) -> Result<NavFrame, DecodeError> {
         context: "reading Marain-1 navigation root",
     })?;
     let rest = expect_prefix(line, "@ ", line_no)?;
-    let (root, trailing) = decode_atom_prefix(rest, line_no)?;
+    let (root, trailing) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_SIGIL_ATOM)?;
     if is_blank_or_invisible(&root) {
         return Err(DecodeError::Syntax {
             line: line_no,
@@ -805,7 +821,7 @@ fn parse_v1_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
 }
 
 fn parse_v1_leaf(input: &str, line: usize) -> Result<NavEdge, DecodeError> {
-    let (target, mut rest) = decode_atom_prefix(input, line)?;
+    let (target, mut rest) = decode_atom_prefix_excluding_lead(input, line, LEAD_SIGIL_ATOM)?;
     if is_blank_or_invisible(&target) {
         return Err(DecodeError::Syntax {
             line,
@@ -1174,7 +1190,7 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
         context: "reading Marain-1 @ego",
     })?;
     let rest = expect_prefix(line, "@ego ", hdr_ln)?;
-    let (focus, rest) = decode_atom_prefix(rest, hdr_ln)?;
+    let (focus, rest) = decode_atom_prefix_excluding_lead(rest, hdr_ln, LEAD_EGO_REF)?;
     require_decoded_pin("ego.focus", &focus, hdr_ln)?;
     let rest = expect_prefix(rest, " hops=", hdr_ln)?;
     let (max_hops, rest) = parse_u8_prefix(rest, "ego.hops", hdr_ln)?;
@@ -1233,10 +1249,13 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
         check_dec_limit("ego.nodes", nodes.len() + 1, MAX_EGO_NODES)?;
         let r = expect_prefix(node_line, "  %", ln)?;
         let (ring, r) = parse_usize_prefix(r, "ego.node.ring", ln)?;
-        if ring == 0 {
+        let expected_ring = nodes.len() + 1;
+        if ring != expected_ring {
             return Err(DecodeError::Syntax {
                 line: ln,
-                message: "ego node ring index must be >= 1".to_owned(),
+                message: format!(
+                    "ego node ring index must be sequential 1..=256 in declaration order (expected `%{expected_ring}`, got `%{ring}`)"
+                ),
             });
         }
         let r = expect_prefix(r, " ", ln)?;
@@ -1783,7 +1802,7 @@ fn parse_v1_scoped_tail(
     rest: &str,
     line_no: usize,
 ) -> Result<(String, Option<Direction>, Option<String>), DecodeError> {
-    let (scope, mut rest) = decode_atom_prefix(rest, line_no)?;
+    let (scope, mut rest) = decode_atom_prefix_excluding_lead(rest, line_no, LEAD_SIGIL_ATOM)?;
     require_decoded_pin("marker.scope", &scope, line_no)?;
     let mut direction = None;
     let mut kind = None;

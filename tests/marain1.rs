@@ -472,13 +472,25 @@ fn marain1_hostile_atom_fuzz_exhaustive() {
 
 #[test]
 fn marain1_version_dispatch_and_unsupported_versions() {
-    // @2.0, @1.7, @1.1, @0.3 (without @ok/) must fail with UnsupportedVersion
+    // @2.0, @1.7, @1.1, @0.3 (without @ok/) AND @ok/1.0, @ok/1.7, @ok/2.0 must fail with UnsupportedVersion
     for (wire, expected_ver) in [
         ("@2.0 task-a !", "2.0"),
         ("@1.7 task-b ?", "1.7"),
         ("@1.1 task-c", "1.1"),
         ("@0.3 task-d", "0.3"),
         ("@99.0.1 task-e", "99.0.1"),
+        (
+            "@ok/1.0 task=a updated=0 inv=[] quarantined=0 loop=ok(1)",
+            "1.0",
+        ),
+        (
+            "@ok/1.7 task=a updated=0 inv=[] quarantined=0 loop=ok(1)",
+            "1.7",
+        ),
+        (
+            "@ok/2.0 task=a updated=0 inv=[] quarantined=0 loop=ok(1)",
+            "2.0",
+        ),
     ] {
         let err = decode(wire).expect_err(&format!("expected UnsupportedVersion for `{wire}`"));
         assert_eq!(
@@ -580,10 +592,20 @@ fn marain1_dangling_and_invalid_ego_rings_rejected() {
     let bad_dup = "@1.0 h1 !\n@ego a.rs:f hops=1\n  %1 a.rs:f 0\n  %1 b.rs:g 1";
     assert!(decode(bad_dup).is_err());
 
-    // Non-sequential ring (%2 instead of %1) rejected by decode_orth
-    let non_canon = "@1.0 h1 !\n@ego a.rs:f hops=1\n  %2 a.rs:f 0";
-    assert!(decode(non_canon).is_ok());
-    assert!(decode_orth(non_canon).is_err());
+    // Out-of-order and out-of-range rings rejected by decode() and decode_orth()
+    for bad_ring in [
+        "@1.0 h1 !\n@ego a.rs:f hops=1\n  %2 a.rs:f 0",
+        "@1.0 h1 !\n@ego a.rs:f hops=1\n  %1 a.rs:f 0\n  %3 b.rs:g 1\n  %1 => %3 CALLS",
+        "@1.0 h1 !\n@ego a.rs:f hops=1\n  %2 b.rs:g 1\n  %1 a.rs:f 0\n  %1 => %2 CALLS",
+        "@1.0 h1 !\n@ego a.rs:f hops=1\n  %257 a.rs:f 0",
+        "@1.0 h1 !\n@ego a.rs:f hops=1\n  %300 a.rs:f 0",
+    ] {
+        assert!(decode(bad_ring).is_err(), "decode must reject: {bad_ring}");
+        assert!(
+            decode_orth(bad_ring).is_err(),
+            "decode_orth must reject: {bad_ring}"
+        );
+    }
 
     // Valid ego with ring labels round-trips cleanly
     let valid_ego = Frame {
@@ -677,4 +699,144 @@ fn marain1_sigil_disambiguation_and_quarantined_star() {
     assert!(wire.contains("\n_ src/a.rs:f < TESTS"));
     assert_eq!(decode_orth(&wire).unwrap(), frame);
     assert!(frame.is_unknown_abstain());
+}
+
+#[test]
+fn marain1_stage3_bandit_bob_regressions() {
+    // MEDIUM 2: decode() must reject all non-canonical @1.0 inputs (floats, defaults, over-quoted, rings)
+    for non_canon in [
+        // Non-canonical floats on header wager
+        "@1.0 a ! 0.5",
+        "@1.0 a ! 0",
+        "@1.0 a ! 0.500",
+        "@1.0 a ! 1e-4",
+        "@1.0 a ! 0.00001",
+        "@1.0 a ! 1E-5",
+        "@1.0 a ! 1.0e0",
+        "@1.0 a ! 4.9e-324",
+        "@1.0 a ! 0.993989481592007873",
+        // Non-canonical floats on @tremor value / baseline
+        "@1.0 a\n@tremor retry_pressure s 1000000000000000",
+        "@1.0 a\n@tremor retry_pressure s 3.00 baseline=1",
+        // Explicit header defaults
+        "@1.0 a quarantined=0",
+        "@1.0 a loop=ok(1)",
+        "@1.0 a updated=0",
+        "@1.0 a inv=[]",
+        // Over-quoted atoms
+        "@1.0 a\n\"b\" [fn L1-2]",
+        "@1.0 a\n#t1 tool_receipt a sha256:0123456789abcdef tool=\"cargo-test\"",
+        "@1.0 a\n@ego \"b\" hops=0\n  %1 b 0",
+        "@1.0 a\n@ \"b\"",
+        "@1.0 a\nb [fn L1-2]\n@imports\n  \"use std::fmt;\"",
+    ] {
+        let err = decode(non_canon).expect_err(&format!(
+            "decode() must reject non-canonical @1.0: `{non_canon}`"
+        ));
+        assert!(
+            matches!(err, DecodeError::Syntax { .. }),
+            "expected Syntax error for `{non_canon}`, got {err:?}"
+        );
+    }
+
+    // MEDIUM 3: "%" cannot lead unquoted @ego focus or node-id atoms
+    for bad_pct in [
+        "@1.0 a\n@ego b hops=1\n  %1 b 0\n  %2 %1 1\n  %1 => %2 CALLS",
+        "@1.0 a\n@ego %1 hops=1\n  %1 %1 0",
+    ] {
+        assert!(
+            decode(bad_pct).is_err(),
+            "unquoted % in ego focus/node-id must fail: `{bad_pct}`"
+        );
+        assert!(
+            decode_orth(bad_pct).is_err(),
+            "decode_orth must reject unquoted % in ego focus/node-id: `{bad_pct}`"
+        );
+    }
+    // Round-trip when %1 IS legitimately a symbol name: encoder quotes it cleanly
+    let pct_ego = Frame {
+        header: Header::v1("a"),
+        body: FrameBody::EgoMap(EgoMap {
+            focus: "%1".into(),
+            max_hops: 1,
+            nodes: vec![
+                EgoNode {
+                    id: "%1".into(),
+                    hop: 0,
+                    role: None,
+                    durability: None,
+                    confidence: None,
+                },
+                EgoNode {
+                    id: "%2".into(),
+                    hop: 1,
+                    role: None,
+                    durability: None,
+                    confidence: None,
+                },
+            ],
+            edges: vec![EgoEdge {
+                from: "%1".into(),
+                to: "%2".into(),
+                kind: "CALLS".into(),
+                provenance: Provenance::StaticExact,
+                role: None,
+                taint: vec![],
+            }],
+            next_hops: vec![],
+            omitted_peers: 0,
+        }),
+        markers: vec![],
+    };
+    let pct_wire = try_encode(&pct_ego).unwrap();
+    assert!(pct_wire.contains("@ego \"%1\" hops=1"));
+    assert!(pct_wire.contains("  %1 \"%1\" 0"));
+    assert!(pct_wire.contains("  %2 \"%2\" 1"));
+    assert_eq!(decode_orth(&pct_wire).unwrap(), pct_ego);
+
+    // LOW 4: leading "?" or "*" unquoted rejected in task, nav-focus, leaf, top-level file, absence scope
+    for bad_sigil in [
+        "@1.0 ?a",
+        "@1.0 *a",
+        "@1.0 a\n@ ?b",
+        "@1.0 a\n@ *b",
+        "@1.0 a\n@ r\n  <= CALLS\n    *c source",
+        "@1.0 a\n@ r\n  <= CALLS\n    ?c source",
+        "@1.0 a\n?b [fn L1-2]",
+        "@1.0 a\n*b [fn L1-2]",
+        "@1.0 a\n- *b",
+        "@1.0 a\n- ?b",
+    ] {
+        assert!(
+            decode(bad_sigil).is_err(),
+            "unquoted ?/* sigil-led atom must be rejected: `{bad_sigil}`"
+        );
+    }
+    // Quoted versions round-trip cleanly and encoder quotes them
+    let sigil_frame = Frame {
+        header: Header::v1("?a"),
+        body: FrameBody::Navigation(NavFrame {
+            root: "*b".into(),
+            groups: vec![EdgeGroup {
+                provenance: Provenance::StaticExact,
+                direction: Direction::In,
+                kind: "CALLS".into(),
+                unit: EdgeUnit::Sites,
+                total_peers: 1,
+                total_units: 1,
+                entries: vec![NavEdge::new("*c", 1)],
+            }],
+        }),
+        markers: vec![Marker::None {
+            scope: "*b".into(),
+            direction: None,
+            kind: None,
+        }],
+    };
+    let sigil_wire = try_encode(&sigil_frame).unwrap();
+    assert_eq!(
+        sigil_wire,
+        "@1.0 \"?a\"\n@ \"*b\"\n  <= CALLS\n    \"*c\"\n- \"*b\""
+    );
+    assert_eq!(decode_orth(&sigil_wire).unwrap(), sigil_frame);
 }

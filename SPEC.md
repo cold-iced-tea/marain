@@ -167,28 +167,38 @@ quoting so untrusted values can never masquerade as sigils or keywords:
    delimiters ``"``, `\`, `[`, `]`, `(`, `)`, `,`; and **not starting with**
    `@` or `!`.
 2. **File atom (`file_atom`)**: Base atom also excluding `:` anywhere.
-3. **Top-level symbol `file` (`file_atom_top`)**: When `@sym ` is absent, a bare
-   `file` atom MUST NOT start with `#`, `>`, `-`, `|`, or `_` (top-level marker
-   sigils); values starting with any of these are JSON-quoted.
-4. **Ego node `id` (`atom_node`)**: MUST NOT start with `=`, `~`, `+`, or `*`
-   (the confidence prefix strokes); values starting with any of these are
+3. **Top-level symbol `file` (`file_atom_top`)**: A bare `file` atom MUST NOT
+   start with `#`, `>`, `-`, `|`, `_`, `?`, or `*`; values starting with any of
+   these are JSON-quoted.
+4. **Sigil-sensitive atom slots (`atom_sigil`)**: In `header.task`, `nav.root`,
+   `leaf.target`, and absence marker `scope` (`- `, `| `, `_ `), bare atoms
+   MUST NOT start with `?` or `*`; values starting with `?` or `*` are
    JSON-quoted.
-5. **Ego edge / cue endpoint (`atom_ref`)**: Declared nodes are referenced by
-   1-based ring index `%<ring>` (`%1`, `%2`, ... in node declaration order;
-   dangling ring indices are rejected on decode). Undeclared atom endpoints
-   MUST NOT start with `%`, and an edge `from` atom MUST NOT be the bare
-   keyword `next` (must be quoted as `"next"`).
-6. **Absence marker `kind` (`atom_abs_kind`)**: MUST NOT start with `<` or `>`
+5. **Ego node `id` (`atom_node`) and `@ego` `focus` (`atom_ref`)**: `node.id`
+   MUST NOT start with `=`, `~`, `+`, `*`, or `%`; `@ego` `focus` MUST NOT
+   start with `%`. Values starting with any of these are JSON-quoted.
+6. **Ego edge / cue endpoint (`atom_ref`)**: Declared nodes are referenced by
+   1-based sequential ring index `%<ring>` (`%1`, `%2`, ..., `%N` in node
+   declaration order, `1 <= N <= 256`; out-of-order, duplicate, or dangling
+   ring indices are rejected on decode). Undeclared atom endpoints MUST NOT
+   start with `%`, and an edge `from` atom MUST NOT be the bare keyword `next`
+   (must be quoted as `"next"`).
+7. **Absence marker `kind` (`atom_abs_kind`)**: MUST NOT start with `<` or `>`
    (direction sigils); values starting with `<` or `>` are JSON-quoted.
-7. **Hearsay claim**: Always emitted as a JSON-quoted string (`qstr`), never
+8. **Hearsay claim**: Always emitted as a JSON-quoted string (`qstr`), never
    bare.
-8. **Single-line text (`line_text`, used for `signature` and `imp`)**: Unquoted
+9. **Single-line text (`line_text`, used for `signature` and `imp`)**: Unquoted
    if non-empty, not starting with `"`, and containing no control or
    invisible/BiDi characters; otherwise JSON-quoted (`qstr`).
-9. **JSON quoting (`qstr`)**: Standard RFC 8259 string escapes (`\"`, `\\`,
-   `\/`, `\n`, `\r`, `\t`, `\b`, `\f`, `\uXXXX` with UTF-16 surrogate pairs for
-   non-BMP control/invisible chars). Control and invisible/BiDi characters are
-   always escaped.
+10. **JSON quoting (`qstr`)**: Standard RFC 8259 string escapes (`\"`, `\\`,
+    `\/`, `\n`, `\r`, `\t`, `\b`, `\f`, `\uXXXX` with UTF-16 surrogate pairs for
+    non-BMP control/invisible chars). Control and invisible/BiDi characters are
+    always escaped.
+11. **Strict canonical decode**: `decode()` on `@1.0` frames enforces exact
+    canonicality (`encode(&frame) == input`), rejecting non-canonical floats,
+    explicit silent defaults, over-quoted atoms, and out-of-order rings. Legacy
+    `@ok[/...]` decoding remains lenient (and rejects `@ok/<major>=1...` with
+    `DecodeError::UnsupportedVersion`).
 
 ## Formal Grammar (Marain-1 EBNF)
 

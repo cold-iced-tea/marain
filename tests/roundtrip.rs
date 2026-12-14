@@ -140,11 +140,12 @@ impl Rng {
     }
 
     fn gen_header(&mut self) -> Header {
-        let version = match self.range(4) {
+        let version = match self.range(5) {
             0 => Some("0.3".to_owned()),
             1 => Some("0.2.1".to_owned()),
             2 => None,
-            _ => Some(format!("{}.{}", self.range(3), self.range(10))),
+            3 => Some("1.0".to_owned()),
+            _ => Some(format!("0.{}", self.range(10))),
         };
         let inv_len = self.range(4);
         let mut inv = Vec::with_capacity(inv_len);

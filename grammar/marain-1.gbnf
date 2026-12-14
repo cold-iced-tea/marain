@@ -6,40 +6,46 @@
 #
 # Scope: covers all Marain-1 frames without length-prefixed verbatim @src byte spans
 # (a byte-counted verbatim payload is not context-free; decoders handle @src outside the CFG).
-# Context-sensitive checks (ring %n defined before use, unique ids, start_line <= end_line,
-# zero wager on abstain, hash-pin format, byte/count limits) are enforced by the decoder.
+# Context-sensitive checks (sequential ring %1..%N, defined before use, unique ids,
+# start_line <= end_line, zero wager on abstain, hash-pin format, byte/count limits) are enforced by the decoder.
 
 root ::= header-line ( "\n" body )? ( "\n" marker )*
 
-qstr ::= "\"" ( [^"\\\x00-\x1F\x7F] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] ) )* "\""
-ach ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F]
-afirst ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F@!]
+qstr ::= "\"" ( [^"\\\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF] | "\\" ( ["\\/bfnrt] | "u" [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] [0-9a-fA-F] ) )* "\""
+ach ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF]
+afirst ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF@!]
 atom ::= qstr | afirst ach*
 
-ach-file ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F:]
-afirst-file ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F:@!]
+afirst-sigil ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF@!?*]
+atom-sigil ::= qstr | afirst-sigil ach*
+
+ach-file ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF:]
+afirst-file ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF:@!]
 atom-file ::= qstr | afirst-file ach-file*
 
-afirst-file-top ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F:@!#>\-|_]
+afirst-file-top ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF:@!#>\-|_?*]
 atom-file-top ::= qstr | afirst-file-top ach-file*
 
-afirst-node ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F@!=~+*]
+afirst-node ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF@!=~+*%]
 atom-node ::= qstr | afirst-node ach*
 
-afirst-ref ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F@!%]
+afirst-ref ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF@!%]
 atom-ref ::= qstr | afirst-ref ach*
 
-afirst-abs-kind ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F@!<>]
+afirst-abs-kind ::= [^ \t\n\r"\\\[\](),\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF@!<>]
 atom-abs-kind ::= qstr | afirst-abs-kind ach*
 
-linetext ::= qstr | [^"\x00-\x1F\x7F] [^\x00-\x1F\x7F]*
+linetext ::= qstr | [^"\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF] [^\x00-\x1F\x7F-\x9F\u00AD\u034F\u061C\u115F-\u1160\u180B-\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF]*
 
 uint ::= "0" | [1-9] [0-9]*
 uint-ge-1 ::= [1-9] [0-9]*
 uint-ge-2 ::= [2-9] | [1-9] [0-9]+
-uintq ::= "*" | uint
-ufloat ::= ( "0" | [1-9] [0-9]* ) ( "." [0-9]+ )? ( [eE] [+-]? [0-9]+ )?
+ring-num ::= [1-9] | [1-9] [0-9] | "1" [0-9] [0-9] | "2" [0-4] [0-9] | "25" [0-6]
+uintq-nondefault ::= "*" | uint-ge-1
+loop-nondefault ::= "ok(0)" | "ok(" uint-ge-2 ")" | ( "warn" | "halt" | "stop" ) "(" uint ")"
+ufloat ::= "0.00" | ( "0" | [1-9] [0-9]* ) "." [0-9] [0-9] ( [0-9]* [1-9] )? | [1-9] ( "." [0-9]* [1-9] )? "e" ( "-" ( [5-9] | [1-9] [0-9]+ ) | ( "1" [5-9] | [2-9] [0-9] | [1-9] [0-9] [0-9]+ ) )
 alist ::= "[" ( atom ( "," atom )* )? "]"
+alist-nonempty ::= "[" atom ( "," atom )* "]"
 
 dur ::= "^volatile" | "^normal" | "^durable"
 conf ::= "=" | "~" | "+" | "*"
@@ -50,36 +56,36 @@ earrow ::= "=>" | "~>" | "+>" | "*>"
 unit ::= "sites" | "hits" | "cocommits"
 tremor-kind ::= "mana_near_ceiling" | "retry_pressure" | "recovered_abstain" | "close_inquest_split" | "surprisal_variance"
 
-header-line ::= "@1.0 " atom ( " " stance )? ( " " ufloat )? ( " " dur )? ( " quarantined=" uintq )? ( " loop=" ( "ok" | "warn" | "halt" | "stop" ) "(" uint ")" )? ( " updated=" uint )? ( " inv=" alist )?
+header-line ::= "@1.0 " atom-sigil ( " " stance )? ( " " ufloat )? ( " " dur )? ( " quarantined=" uintq-nondefault )? ( " loop=" loop-nondefault )? ( " updated=" uint-ge-1 )? ( " inv=" alist-nonempty )?
 
 body ::= sym-block ( "\n" sym-block )* | nav-block | not-found-block | edit-block | cutover-block | ego-block | slice-block | err-block | aspect-block | strain-block
 
 sym-block ::= sym-line ( "\n" imports-block )?
 sym-line ::= ( "@sym " )? atom-file-top ( ":" atom )? " [" atom " L" uint-ge-1 "-" uint-ge-1 "]" ( " sig=" atom )? ( " body=" atom )? ( " doc=" atom )? ( " match=" atom )? ( " quarantined" )? ( " " dur )? ( " " conf )? ( " :: " linetext )?
-imports-block ::= "@imports" ( "\n  " linetext )*
+imports-block ::= "@imports" ( "\n  " linetext )+
 
 nav-block ::= nav-line ( "\n  " group-block )*
-nav-line ::= "@ " atom
+nav-line ::= "@ " atom-sigil
 group-block ::= group-line ( "\n    " leaf-line )*
-group-line ::= arrow " " atom ( ( " " unit )? | " total=" uint-ge-1 " " unit "=" uint-ge-1 )
-leaf-line ::= atom ( " x" uint-ge-2 )? ( " " role )? ( " " alist )?
+group-line ::= arrow " " atom ( ( " " ( "hits" | "cocommits" ) )? | " total=" uint-ge-1 " " unit "=" uint-ge-1 )
+leaf-line ::= atom-sigil ( " x" uint-ge-2 )? ( " " role )? ( " " alist-nonempty )?
 
-not-found-block ::= "@not_found " atom ( " do_not_infer=" ( "true" | "false" ) )?
+not-found-block ::= "@not_found " atom ( " do_not_infer=false" )?
 
 edit-block ::= edit-line ( "\n" cutover-block )?
 edit-line ::= "@edit " atom " " atom " sig=" atom " body=" atom ( " new_sig=" atom )? ( " new_body=" atom )?
 cutover-block ::= "@cutover " atom " " atom " " ( "pending" | "staged" | "committed" | "aborted" | "rolled_back" ) " sig=" atom " body=" atom " pre=" atom " post=" atom
 
 ego-block ::= ego-line ( "\n  " node-line )* ( "\n  " edge-line )* ( "\n  " cue-line )*
-ego-line ::= "@ego " atom " hops=" uint ( " omitted=" uint-ge-1 )?
-node-line ::= "%" uint-ge-1 " " conf? atom-node " " uint ( " " role )? ( " " dur )?
-ego-ref ::= "%" uint-ge-1 | atom-ref
-edge-line ::= ego-ref " " earrow " " ego-ref " " atom ( " " role )? ( " " alist )?
+ego-line ::= "@ego " atom-ref " hops=" ( "0" | "1" | "2" ) ( " omitted=" uint-ge-1 )?
+node-line ::= "%" ring-num " " conf? atom-node " " ( "0" | "1" | "2" ) ( " " role )? ( " " dur )?
+ego-ref ::= "%" ring-num | atom-ref
+edge-line ::= ego-ref " " earrow " " ego-ref " " atom ( " " role )? ( " " alist-nonempty )?
 cue-line ::= "next " ego-ref " " uint " " atom
 
 slice-block ::= slice-line ( "\n  " entry-line )*
-slice-line ::= "@slice " atom ( " " dur )? ( " " conf )? ( " total=" uint-ge-1 )?
-entry-line ::= atom-file "::" atom-file "::" atom-file ":" atom " " atom ( " " conf )? ( " " role )?
+slice-line ::= "@slice " atom ( " " ( "^volatile" | "^normal" ) )? ( " " ( "~" | "+" | "*" ) )? ( " total=" uint-ge-1 )?
+entry-line ::= atom-file "::" atom-file "::" atom-file ":" atom " " atom ( " " ( "~" | "+" | "*" ) )? ( " " role )?
 
 err-block ::= "@err " stance " " atom " " ( "retry" | "final" ) ( " " atom )?
 
@@ -89,13 +95,13 @@ strain-block ::= "@strain " atom " " ufloat " " ( "rising" | "cooling" | "steady
 
 marker ::= none-line | unknown-line | unsearched-line | quarantined-line | stale-line | suspended-line | tally-line | hearsay-line | tremor-line | foil-line
 
-none-line ::= "- " atom ( " " ( "<" | ">" ) )? ( " " atom-abs-kind )?
-unknown-line ::= "| " atom ( " " ( "<" | ">" ) )? ( " " atom-abs-kind )?
-unsearched-line ::= "_ " atom ( " " ( "<" | ">" ) )? ( " " atom-abs-kind )?
+none-line ::= "- " atom-sigil ( " " ( "<" | ">" ) )? ( " " atom-abs-kind )?
+unknown-line ::= "| " atom-sigil ( " " ( "<" | ">" ) )? ( " " atom-abs-kind )?
+unsearched-line ::= "_ " atom-sigil ( " " ( "<" | ">" ) )? ( " " atom-abs-kind )?
 quarantined-line ::= "@quarantined " atom ( " sig=" atom )? ( " body=" atom )?
 stale-line ::= "@stale " atom ( " reason=" atom )?
 suspended-line ::= "@suspended " atom ( " reason=" atom )?
-tally-line ::= "#" atom " " ( "leyline_hash" | "signed_epitaph" | "tool_receipt" ) " " atom " " atom ( " tool=" atom )? ( " run_id=" atom )?
+tally-line ::= "#" atom " " ( "leyline_hash " atom " " atom | "signed_epitaph " atom " " atom " run_id=" atom | "tool_receipt " atom " " atom " tool=" atom ( " run_id=" atom )? )
 hearsay-line ::= "> " atom " " qstr ( " source=" atom )?
 tremor-line ::= "@tremor " tremor-kind " " atom " " ufloat ( " aspect=" atom )? ( " run_id=" atom )? ( " model=" atom )? ( " baseline=" ufloat )?
 foil-line ::= "@foil " atom " " atom " " atom " " atom

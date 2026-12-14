@@ -16,10 +16,12 @@ use crate::model::{
 use super::orth::format_canonical_float;
 
 /// Disallowed leading ASCII bytes for top-level bare `sym.file` atoms in Marain-1.
-pub(super) const LEAD_TOP_FILE: &[u8] = b"#>-|_";
-/// Disallowed leading ASCII bytes for `@ego` `node.id` atoms (confidence strokes).
-pub(super) const LEAD_NODE_ID: &[u8] = b"=~+*";
-/// Disallowed leading ASCII bytes for `@ego` edge/cue atom endpoints (ring prefix).
+pub(super) const LEAD_TOP_FILE: &[u8] = b"#>-|_?*";
+/// Disallowed leading ASCII bytes for header task, nav root, leaf target, and absence scope.
+pub(super) const LEAD_SIGIL_ATOM: &[u8] = b"?*";
+/// Disallowed leading ASCII bytes for `@ego` `node.id` atoms (confidence strokes + ring prefix).
+pub(super) const LEAD_NODE_ID: &[u8] = b"=~+*%";
+/// Disallowed leading ASCII bytes for `@ego` focus and edge/cue atom endpoints (ring prefix).
 pub(super) const LEAD_EGO_REF: &[u8] = b"%";
 /// Reserved bare words for `@ego` edge `from` endpoint (cue prefix).
 pub(super) const RESERVED_EGO_FROM: &[&str] = &["next"];
@@ -174,7 +176,7 @@ pub(super) fn encode_v1_unchecked<W: TextSink>(out: &mut W, frame: &Frame) {
 
 fn encode_v1_header<W: TextSink>(out: &mut W, h: &Header) {
     out.push_str("@1.0 ");
-    write_atom_to(out, &h.task);
+    write_atom_excluding_lead(out, &h.task, LEAD_SIGIL_ATOM);
     if let Some(act) = h.illocution {
         out.push(' ');
         out.push_str(stance_sigil(act));
@@ -276,7 +278,7 @@ fn encode_v1_symbol<W: TextSink>(out: &mut W, s: &SymbolRecord) {
 
 fn encode_v1_navigation<W: TextSink>(out: &mut W, nav: &NavFrame) {
     out.push_str("@ ");
-    write_atom_to(out, &nav.root);
+    write_atom_excluding_lead(out, &nav.root, LEAD_SIGIL_ATOM);
     for group in &nav.groups {
         out.push('\n');
         encode_v1_edge_group(out, group);
@@ -323,7 +325,7 @@ fn encode_v1_edge_group<W: TextSink>(out: &mut W, group: &EdgeGroup) {
 }
 
 fn encode_v1_leaf<W: TextSink>(out: &mut W, edge: &NavEdge) {
-    write_atom_to(out, &edge.target);
+    write_atom_excluding_lead(out, &edge.target, LEAD_SIGIL_ATOM);
     let cnt = edge.count.max(1);
     if cnt > 1 {
         out.push_str(" x");
@@ -385,7 +387,7 @@ fn encode_v1_cutover<W: TextSink>(out: &mut W, cut: &StagedCutover) {
 
 fn encode_v1_ego_map<W: TextSink>(out: &mut W, ego: &EgoMap) {
     out.push_str("@ego ");
-    write_atom_to(out, &ego.focus);
+    write_atom_excluding_lead(out, &ego.focus, LEAD_EGO_REF);
     let _ = write!(out, " hops={}", ego.max_hops);
     if ego.omitted_peers > 0 {
         let _ = write!(out, " omitted={}", ego.omitted_peers);
@@ -615,7 +617,7 @@ fn encode_v1_scoped_tail<W: TextSink>(
     direction: Option<Direction>,
     kind: Option<&str>,
 ) {
-    write_atom_to(out, scope);
+    write_atom_excluding_lead(out, scope, LEAD_SIGIL_ATOM);
     if let Some(dir) = direction {
         out.push(' ');
         out.push_str(dir_sigil(dir));

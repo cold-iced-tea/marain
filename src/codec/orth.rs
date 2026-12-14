@@ -149,10 +149,10 @@ impl TextSink for ByteCounter {
     }
 }
 
-struct MatchSink<'a> {
-    expected: &'a [u8],
-    pos: usize,
-    matched: bool,
+pub(super) struct MatchSink<'a> {
+    pub(super) expected: &'a [u8],
+    pub(super) pos: usize,
+    pub(super) matched: bool,
 }
 
 impl MatchSink<'_> {

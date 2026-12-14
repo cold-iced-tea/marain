@@ -636,6 +636,12 @@ fn parse_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
                 ),
             });
         }
+        if !v.starts_with("0.") {
+            return Err(DecodeError::UnsupportedVersion {
+                line: line_no,
+                version: v,
+            });
+        }
         (Some(v), r)
     } else {
         (None, rest)
