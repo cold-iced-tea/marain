@@ -154,6 +154,29 @@ pub(crate) fn write_atom_to<W: TextSink>(out: &mut W, s: &str) {
     }
 }
 
+pub(crate) fn write_atom_excluding_lead<W: TextSink>(out: &mut W, s: &str, disallowed_lead: &[u8]) {
+    let bytes = s.as_bytes();
+    if is_safe_unquoted_atom(s) && !disallowed_lead.contains(&bytes[0]) {
+        out.push_str(s);
+    } else {
+        write_quoted_to(out, s);
+    }
+}
+
+pub(crate) fn write_atom_excluding_lead_and_reserved<W: TextSink>(
+    out: &mut W,
+    s: &str,
+    disallowed_lead: &[u8],
+    reserved: &[&str],
+) {
+    let bytes = s.as_bytes();
+    if is_safe_unquoted_atom(s) && !disallowed_lead.contains(&bytes[0]) && !reserved.contains(&s) {
+        out.push_str(s);
+    } else {
+        write_quoted_to(out, s);
+    }
+}
+
 /// Write a Marain file atom into `out` (quotes if `s` contains `:` or any non-atom char).
 pub fn write_file_atom(out: &mut String, s: &str) {
     write_file_atom_to(out, s);
@@ -161,6 +184,19 @@ pub fn write_file_atom(out: &mut String, s: &str) {
 
 pub(crate) fn write_file_atom_to<W: TextSink>(out: &mut W, s: &str) {
     if is_safe_unquoted_file_atom(s) {
+        out.push_str(s);
+    } else {
+        write_quoted_to(out, s);
+    }
+}
+
+pub(crate) fn write_file_atom_excluding_lead<W: TextSink>(
+    out: &mut W,
+    s: &str,
+    disallowed_lead: &[u8],
+) {
+    let bytes = s.as_bytes();
+    if is_safe_unquoted_file_atom(s) && !disallowed_lead.contains(&bytes[0]) {
         out.push_str(s);
     } else {
         write_quoted_to(out, s);
@@ -317,6 +353,48 @@ pub fn decode_file_atom_prefix(input: &str, line: usize) -> Result<(String, &str
             });
         }
         Ok((input[..end].to_owned(), &input[end..]))
+    }
+}
+
+pub(crate) fn decode_atom_prefix_excluding_lead<'a>(
+    input: &'a str,
+    line: usize,
+    disallowed_lead: &[u8],
+) -> Result<(String, &'a str), DecodeError> {
+    let bytes = input.as_bytes();
+    if bytes.first() == Some(&b'"') {
+        decode_quoted_prefix(input, line)
+    } else if bytes.first().is_some_and(|b| disallowed_lead.contains(b)) {
+        Err(DecodeError::InvalidAtom {
+            line,
+            message: format!(
+                "unquoted atom must not start with `{}` in this slot",
+                bytes[0] as char
+            ),
+        })
+    } else {
+        decode_atom_prefix(input, line)
+    }
+}
+
+pub(crate) fn decode_file_atom_prefix_excluding_lead<'a>(
+    input: &'a str,
+    line: usize,
+    disallowed_lead: &[u8],
+) -> Result<(String, &'a str), DecodeError> {
+    let bytes = input.as_bytes();
+    if bytes.first() == Some(&b'"') {
+        decode_quoted_prefix(input, line)
+    } else if bytes.first().is_some_and(|b| disallowed_lead.contains(b)) {
+        Err(DecodeError::InvalidAtom {
+            line,
+            message: format!(
+                "unquoted file atom must not start with `{}` in this slot",
+                bytes[0] as char
+            ),
+        })
+    } else {
+        decode_file_atom_prefix(input, line)
     }
 }
 

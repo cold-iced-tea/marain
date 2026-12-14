@@ -1,0 +1,60 @@
+Marain-1 (v1.0, A6 "sigil rings") Syntax Card
+Carrier rule: decode only as one complete length-delimited unit; never split or stream by line.
+
+Layout: one item per line (LF only, no trailing LF). Header first, then optional body, then zero or more markers.
+A middle dot (·) stands for one ASCII space of indentation.
+[...] is optional (omit when absent or default); <a|b> means one of; <x-list> is a [a,b] list with no spaces.
+Quote any atom containing spaces, control/invisible chars, " \ [ ] ( ) , or starting with @ ! (or a slot-reserved sigil) using JSON "..." escapes.
+
+Sigils:
+  Stance:      ! ASSERT    ? PETITION
+  Durability:  ^volatile   ^normal     ^durable
+  Provenance:  = exact     ~ heuristic + dynamic   * unknown
+  Arrows:      <= <~ <+ <* (in)        => ~> +> *> (out / ego edge)
+  Absence:     - none      | unknown   _ unsearched
+  Evidence:    #<id> tally             > hearsay (claim always quoted)
+  Ego rings:   %<n> (1-based node index within the @ego block)
+
+Header:
+header       @1.0 <task>[ <!|?>][ <wager>][ <^volatile|^normal|^durable>][ quarantined=<N|*>][ loop=<ok|warn|halt|stop>(<N>)][ updated=<N>][ inv=<inv-list>]
+             (Defaults omitted: updated=0, inv=[], quarantined=0, loop=ok(1))
+
+Bodies (at most one per frame; omit for FrameBody::Empty):
+sym          [@sym ]<file>[:<symbol>] [<kind> L<start>-<end>][ sig=<sig>][ body=<body>][ doc=<doc>][ match=<match>][ quarantined][ <^volatile|^normal|^durable>][ <=|~|+|*>][ :: <signature>]
+imports      @imports
+imp          ··<text>
+src          @src <byte_len>\n<verbatim_utf8_bytes>  (optional, after @imports on sym or after @cutover on edit)
+
+nav          @ <root>
+group        ··<<=|<~|<+|<*|=>|~>|+>|*>> <kind>[ <sites|hits|cocommits>]
+group(cap)   ··<<=|<~|<+|<*|=>|~>|+>|*>> <kind> total=<total> <sites|hits|cocommits>=<units>
+leaf         ····<target>[ x<count>=2+][ <source|transform|guard|sink>][ <taint-list>]
+
+not_found    @not_found <query>[ do_not_infer=<true|false>]   (default do_not_infer=true omitted)
+
+edit         @edit <sym> <kind> sig=<sig> body=<body>[ new_sig=<sig>][ new_body=<body>]
+cutover      @cutover <id> <sym> <pending|staged|committed|aborted|rolled_back> sig=<sig> body=<body> pre=<pre> post=<post>
+
+ego          @ego <focus> hops=<hops>[ omitted=<omitted>]
+node         ··%<ring> [<=|~|+|*>]<id> <hop>[ <source|transform|guard|sink>][ <^volatile|^normal|^durable>]
+edge         ··<%from|from_atom> <=>|~>|+>|*>> <%to|to_atom> <kind>[ <source|transform|guard|sink>][ <taint-list>]
+cue          ··next <%target|target_atom> <prio> <code>
+
+slice        @slice <id>[ <^volatile|^normal|^durable>][ <=|~|+|*>][ total=<total>]   (defaults ^durable, = omitted; total= only when capped)
+entry        ··<repo>::<pkg>::<path>:<sym> <kind>[ <=|~|+|*>][ <source|transform|guard|sink>]
+
+err          @err <!|?> <code> <retry|final>[ <sym>]
+aspect       @aspect <sigils-list> <taint-list> <motifs-list>[ trunc]
+strain       @strain <subject> <score> <rising|cooling|steady> window=<window> tremors=<tremors>[ top=<tremor_kind>]
+
+Markers (zero or more, top-level):
+none         - <scope>[ <<|>>][ <kind>]
+unknown      | <scope>[ <<|>>][ <kind>]
+unsearched   _ <scope>[ <<|>>][ <kind>]
+quarantined  @quarantined <sym>[ sig=<sig>][ body=<body>]
+stale        @stale <sym>[ reason=<reason>]
+suspended    @suspended <sym>[ reason=<reason>]
+tally        #<id> <leyline_hash|signed_epitaph|tool_receipt> <subject> <digest>[ tool=<tool>][ run_id=<run_id>]
+hearsay      > <subject> <"claim">[ source=<source>]
+tremor       @tremor <mana_near_ceiling|retry_pressure|recovered_abstain|close_inquest_split|surprisal_variance> <subject> <value>[ aspect=<aspect>][ run_id=<run_id>][ model=<model>][ baseline=<baseline>]
+foil         @foil <id> <kind> <target> <digest>   (sim=true is mandatory and implied)

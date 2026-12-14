@@ -1,7 +1,16 @@
 use crate::limits::{MAX_ERROR_CODE_LEN, MAX_TALLY_DIGEST_LEN, MIN_TALLY_DIGEST_HEX};
 
-/// Current Marain wire protocol version emitted by default.
+/// Current Marain wire protocol version emitted by default (v0.3 rollout default).
 pub const PROTOCOL_VERSION: &str = "0.3";
+
+/// Marain-1 (A6 "sigil rings") wire protocol version (opt-in via `header.version = Some("1.0")`).
+pub const MARAIN1_VERSION: &str = "1.0";
+
+/// Returns true iff `version` selects the Marain-1 (A6) surface notation (`"1.0"`).
+#[inline]
+pub(crate) fn is_marain1_version(version: Option<&str>) -> bool {
+    version == Some(MARAIN1_VERSION)
+}
 
 /// A complete Marain wire frame (v0.3 canonical semantic IR, backward-compatible with v0.2.1).
 #[derive(Debug, Clone, PartialEq)]
@@ -595,6 +604,21 @@ impl Header {
     pub fn new(task: impl Into<String>) -> Self {
         Self {
             version: Some(PROTOCOL_VERSION.to_owned()),
+            task: task.into(),
+            updated: 0,
+            inv: Vec::new(),
+            quarantined: Some(0),
+            loop_signal: LoopSignal::new("ok", 1),
+            illocution: None,
+            durability: None,
+            wager: None,
+        }
+    }
+
+    /// Create a Marain-1 (v1.0, A6 "sigil rings") header with canonical defaults.
+    pub fn v1(task: impl Into<String>) -> Self {
+        Self {
+            version: Some(MARAIN1_VERSION.to_owned()),
             task: task.into(),
             updated: 0,
             inv: Vec::new(),

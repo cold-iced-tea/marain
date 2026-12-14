@@ -87,10 +87,10 @@ pub use integrity::{
 pub use model::{
     AspectDigest, AttentionCue, Confidence, CpgRole, CutoverState, Direction, Durability,
     EdgeGroup, EdgeUnit, EditFrame, EgoEdge, EgoMap, EgoNode, FederatedId, FederatedSlice, Foil,
-    Frame, FrameBody, Header, Hearsay, Illocution, LoopSignal, Marker, MatchKind, NavEdge,
-    NavFrame, PROTOCOL_VERSION, Provenance, SliceEntry, StagedCutover, Strain, StrainTrend,
-    SymbolRecord, SymbolicError, Tally, TallyKind, Tremor, TremorKind, is_valid_loop_action,
-    is_valid_symbolic_error_code, is_valid_tally_digest,
+    Frame, FrameBody, Header, Hearsay, Illocution, LoopSignal, MARAIN1_VERSION, Marker, MatchKind,
+    NavEdge, NavFrame, PROTOCOL_VERSION, Provenance, SliceEntry, StagedCutover, Strain,
+    StrainTrend, SymbolRecord, SymbolicError, Tally, TallyKind, Tremor, TremorKind,
+    is_valid_loop_action, is_valid_symbolic_error_code, is_valid_tally_digest,
 };
 pub use scry::{ScryPrimitive, ScryProjection, project_to_scry, try_project_to_scry};
 pub use semiring::{EpistemicGrade, EvidenceBasis, PathGrade, Semiring, WhyHowPoly, natural_le};

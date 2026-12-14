@@ -202,6 +202,10 @@ fn is_v03_explicit(header: &Header) -> bool {
 }
 
 pub(super) fn encode_unchecked<W: TextSink>(out: &mut W, frame: &Frame) {
+    if crate::model::is_marain1_version(frame.header.version.as_deref()) {
+        super::v1_encode::encode_v1_unchecked(out, frame);
+        return;
+    }
     let v03 = is_v03_explicit(&frame.header);
     encode_header(out, &frame.header);
     match &frame.body {

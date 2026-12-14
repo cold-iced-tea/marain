@@ -18,16 +18,24 @@ use super::encode::{
 };
 use super::validate::{validate_aspect, validate_foil, validate_strain, validate_tremor};
 
+fn is_orth_version(version: Option<&str>) -> bool {
+    matches!(
+        version,
+        Some(crate::model::PROTOCOL_VERSION | crate::model::MARAIN1_VERSION)
+    )
+}
+
 /// Encode a [`Frame`] in strict `orth` bijective cloister boundary mode (Pitch #6 Threat 4).
 ///
-/// Enforces canonical Marain v0.3 framing (`@ok/0.3`), rejects unpinned `@hearsay`
-/// markers, and fails closed with [`EncodeError::OrthViolation`] (`E_ORTH_VIOLATION`).
+/// Enforces canonical Marain v0.3 (`@ok/0.3`) or Marain-1 (`@1.0`) framing, rejects unpinned
+/// `@hearsay` markers, and fails closed with [`EncodeError::OrthViolation`] (`E_ORTH_VIOLATION`).
 pub fn encode_orth(frame: &Frame) -> Result<String, EncodeError> {
-    if frame.header.version.as_deref() != Some(crate::model::PROTOCOL_VERSION) {
+    if !is_orth_version(frame.header.version.as_deref()) {
         return Err(EncodeError::OrthViolation {
             reason: format!(
-                "orth boundary requires protocol version {}, got {:?}",
+                "orth boundary requires protocol version {} or {}, got {:?}",
                 crate::model::PROTOCOL_VERSION,
+                crate::model::MARAIN1_VERSION,
                 frame.header.version
             ),
         });
@@ -73,17 +81,19 @@ pub fn decode_orth(input: &str) -> Result<Frame, DecodeError> {
             | DecodeError::InvalidTallyDigest { line, .. }
             | DecodeError::InvalidFloat { line, .. }
             | DecodeError::OrthViolation { line, .. }
-            | DecodeError::InvalidFoil { line, .. } => *line,
+            | DecodeError::InvalidFoil { line, .. }
+            | DecodeError::UnsupportedVersion { line, .. } => *line,
             _ => 1,
         },
         reason: e.to_string(),
     })?;
-    if frame.header.version.as_deref() != Some(crate::model::PROTOCOL_VERSION) {
+    if !is_orth_version(frame.header.version.as_deref()) {
         return Err(DecodeError::OrthViolation {
             line: 1,
             reason: format!(
-                "orth boundary requires protocol version {}, got {:?}",
+                "orth boundary requires protocol version {} or {}, got {:?}",
                 crate::model::PROTOCOL_VERSION,
+                crate::model::MARAIN1_VERSION,
                 frame.header.version
             ),
         });

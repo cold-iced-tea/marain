@@ -143,6 +143,8 @@ pub enum DecodeError {
     InvalidFoil { line: usize, reason: String },
     /// Invalid binary IPC magic, version, tag, or UTF-8 payload.
     InvalidBinary { offset: usize, message: String },
+    /// Unsupported protocol version (e.g. `@2.0` or `@1.7` on Marain-1 dispatch).
+    UnsupportedVersion { line: usize, version: String },
 }
 
 impl fmt::Display for DecodeError {
@@ -207,6 +209,9 @@ impl fmt::Display for DecodeError {
             }
             Self::InvalidBinary { offset, message } => {
                 write!(f, "binary offset {offset}: {message}")
+            }
+            Self::UnsupportedVersion { line, version } => {
+                write!(f, "line {line}: unsupported protocol version `{version}`")
             }
         }
     }

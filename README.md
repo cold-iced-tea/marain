@@ -132,6 +132,14 @@ Wire output (v0.3 explicit framing):
   (anytime-valid e-value martingale and e-CUSUM over `@tremor`, projected into a
   wire-valid `@strain`), and `ConformalRiskGate` (finite-sample conformal risk
   control for auto-settle vs. escalate). IR-level only: no wire or binary changes.
+- **Marain-1 (v1.0, A6 "sigil rings")**: compact sigil-and-ring surface notation
+  (`@1.0 <task> ...`) with frame-local `%n` ego rings, ~30% fewer tokens than
+  v0.3 (~54% on `@ego`), and zero alias layer. **Rollout rule**: v0.3 remains
+  the default emitter (`header.version = None` or `Some("0.3")`); emitting
+  Marain-1 is opt-in via `header.version = Some("1.0")` (`Header::v1(task)`).
+  Decoder-enforceable grammar and prompt card ship in
+  [grammar/marain-1.gbnf](grammar/marain-1.gbnf) and
+  [grammar/marain-1-syntax-card.txt](grammar/marain-1-syntax-card.txt).
 - **MSRV**: Rust 1.88 (edition 2024).
 - **Formal specification**: see [SPEC.md](SPEC.md).
 
