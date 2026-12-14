@@ -143,7 +143,6 @@ split is at the first single `:` not part of `::`) are emitted as a 4-space
 `file` header followed by 6-space `member [xN]` leaves whenever two or more
 contiguous entries share that prefix. Decoding reconstructs `file + ":" + member`
 losslessly in original order.
-
 ## Provenance & Integrity Algebra (Wave 4)
 
 An IR-level algebraic layer over the canonical semantic IR. It adds **no** text or
@@ -265,3 +264,110 @@ Every failed `check_flow` / `check_frame_integrity` returns
 `MarainError::IntegrityViolation { sink, required, actual, reason }`, whose symbolic
 code is `E_INTEGRITY_VIOLATION`. Sibling codes: `E_INVALID_ENDORSEMENT`
 (`EndorsementProof::validate`), `E_LIMIT_EXCEEDED`, `E_INVALID_PROVENANCE_ATOM`.
+
+## Decision-Theoretic Calibration (Wave 4)
+
+An IR-level mathematical layer behind the existing `wager=`, `@tremor`, and `@strain`
+primitives (`src/calibration.rs`). It adds **no** text or binary wire syntax. Every
+entry point validates its inputs and fails closed with
+`MarainError::InvalidCalibration { field, reason }`, symbolic code
+`E_INVALID_CALIBRATION`.
+
+### `ThresholdBrierRule` (scoring `wager=<f>`)
+
+For a risk threshold `tau` strictly in `(0, 1)`, the action space is
+`{Abstain} ∪ { Assert{wager: p} : p ∈ (tau, 1] }` and, for outcome `y ∈ {0, 1}`:
+
+```text
+S_tau(Abstain, y) = 0
+S_tau(p, y)       = ((p - tau)^2 + 2 (p - tau) (y - p)) / (1 - tau)^2
+```
+
+This is the Savage representation of `g(p) = (p - tau)^2 / (1 - tau)^2`. With true
+probability `q`, `E_q[S_tau(p, Y)] = (p - tau)(2q - p - tau) / (1 - tau)^2`, hence:
+
+1. `S_tau(1, 1) = 1`, `S_tau(1, 0) = -(1 + tau) / (1 - tau)`, `S_tau(Abstain, ·) = 0`.
+2. **Strict propriety / anti-cowardice.** If `q > tau`, the expectation is uniquely
+   maximized at `p = q` with value `(q - tau)^2 / (1 - tau)^2 > 0`.
+3. **Anti-hallucination.** If `q <= tau`, every `p ∈ (tau, 1]` has strictly negative
+   expectation; abstaining is the unique optimum.
+
+`Assert` with `p <= tau` is outside the action space (the formula would reward a
+confident wrong assertion there). `score` rejects it; `score_demoting` scores it as
+`Abstain` (`0.0`) for consumers that need a total function.
+
+Reference vectors (binary64; a mirror must evaluate
+`((p - tau) * (p - tau) + 2.0 * (p - tau) * (y - p)) / ((1.0 - tau) * (1.0 - tau))`
+in this operation order to be bit-identical; all values hold to `1e-12`):
+
+| `tau`  | `wager` | score if correct | score if incorrect |
+|--------|---------|------------------|--------------------|
+| `0.5`  | `0.8`   | `0.84`           | `-1.56`            |
+| `0.75` | `0.9`   | `0.84`           | `-3.96`            |
+| `0.9`  | `0.95`  | `0.75`           | `-9.25`            |
+| `0.25` | `0.6`   | `161/225`        | `-119/225`         |
+| `0.5`  | `1.0`   | `1.0`            | `-3.0`             |
+| `0.9`  | `1.0`   | `1.0`            | `-19.0`            |
+
+`score_header_wager(header, outcome_correct, rule)` maps a header to an action:
+`wager` absent or `0.0` → `Abstain`; non-finite or outside `[0, 1]` → error; a positive
+wager on an abstaining header (`act=PETITION` or non-zero `quarantined`) → error;
+otherwise `Assert`. `score_frame_wager` widens the abstention test to
+`Frame::is_unknown_abstain`.
+
+### `EValueMonitor` (`@tremor` → `@strain`)
+
+Tests the null `E[x_t | F_{t-1}] <= mu0` for observations `x_t ∈ [0, 1]`, with
+`mu0, alpha` strictly in `(0, 1)`. Each step uses a **predictable** bet `lambda_t`
+(chosen from `x_1 … x_{t-1}` only) with `0 <= lambda_t < 1 / mu0`:
+
+```text
+E_t          = 1 + lambda_t (x_t - mu0)                  > 0,  E[E_t | F_{t-1}] <= 1 under H0
+log_wealth_t = log_wealth_{t-1} + ln E_t                 (test martingale)
+log_r_t      = max(0, log_r_{t-1}) + ln E_t              (e-CUSUM, floor R = 1)
+```
+
+- `BettingStrategy::Fixed { lambda }`, or `Adaptive(AdaptiveBet { max_lambda, smoothing })`
+  with `lambda_t = clamp((m_{t-1} - mu0) / (mu0 (1 - mu0)), 0, max_lambda)` and
+  `m_t = (1 - smoothing) m_{t-1} + smoothing x_t`, `m_0 = mu0`.
+- The safe bound is `lambda < 1 / mu0` (worst case `x_t = 0`); it is the binding
+  constraint for every `mu0`, including `mu0 > 1/2`.
+- **Martingale alarm** `log_wealth >= ln(1 / alpha)`: by Ville's inequality the
+  probability of ever alarming under H0 is `<= alpha` (anytime-valid).
+- **e-CUSUM alarm** `log_r >= ln(1 / alpha)`: a change-point detector whose null
+  guarantee is an average run length `>= 1 / alpha`, not a level; it cannot be masked
+  by a long clean streak. Pathwise `log_r_t >= log_wealth_t`.
+
+`observe_tremor(observed, tremor)` feeds `x = 1.0 / 0.0` and tallies `tremor.kind`.
+`to_strain()` yields a `Strain` that always satisfies the `@strain` encoder invariants:
+
+```text
+score        = clamp(1 - exp(-max(log_r, 0)), 0, 1)       (0 at R = 1; 1 - alpha at R = 1/alpha)
+trend        = rising if E_last > 1 + 1e-12, cooling if E_last < 1 - 1e-12, else steady
+               (forced to steady when score = 0)
+window       = clamp(observations, 1, MAX_STRAIN_WINDOW)
+tremor_count = min(count of x > 0, window)
+top_kind     = most frequent observed TremorKind, else the fallback kind; absent when score = 0
+```
+
+### `ConformalRiskGate` and `split_conformal_quantile`
+
+A case auto-settles iff `confidence >= lambda` (incurring `loss ∈ [0, B]`), else it is
+escalated to a held outcome (incurring `0`). With
+`R_n(lambda) = (1/n) Σ loss_i · [confidence_i >= lambda]`:
+
+```text
+lambda_hat = inf { lambda : n/(n+1) · R_n(lambda) + B/(n+1) <= alpha }
+```
+
+Under exchangeability of calibration and test cases, the expected loss of the gated
+test case is `<= alpha` for any distribution. `calibrate` returns the smallest
+feasible candidate among the sorted unique calibration confidences (ties settle
+together), else `+inf`; `decide` returns `AutoSettle` iff `confidence >= threshold`.
+**Fail closed:** `n = 0`, `B / (n + 1) > alpha`, or no feasible candidate gives
+`threshold = +inf` and every decision is `EscalateToHeld`. `decide` rejects `NaN`
+and `±inf`.
+
+`split_conformal_quantile(scores, alpha)` returns the `k`-th smallest score with
+`k = ceil((n + 1)(1 - alpha))`, or `+inf` when `n = 0` or `k > n`; coverage of an
+exchangeable test score is then `>= 1 - alpha`.

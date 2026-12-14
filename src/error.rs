@@ -14,9 +14,13 @@ pub const E_INVALID_ENDORSEMENT: &str = "E_INVALID_ENDORSEMENT";
 pub const E_LIMIT_EXCEEDED: &str = "E_LIMIT_EXCEEDED";
 /// Symbolic error code for an invalid provenance atom identifier.
 pub const E_INVALID_PROVENANCE_ATOM: &str = "E_INVALID_PROVENANCE_ATOM";
+/// Symbolic error code for an invalid calibration parameter, observation, wager, or sample
+/// ([`MarainError::InvalidCalibration`]).
+pub const E_INVALID_CALIBRATION: &str = "E_INVALID_CALIBRATION";
 
-/// Errors produced by the checked algebraic layer: the provenance semirings
-/// ([`crate::semiring`]) and the Biba integrity lattice ([`crate::integrity`]).
+/// Errors produced by the checked algebraic and mathematical layer: the provenance semirings
+/// ([`crate::semiring`]), the Biba integrity lattice ([`crate::integrity`]), and the
+/// decision-theoretic calibration suite ([`crate::calibration`]).
 ///
 /// Every variant maps to a strictly symbolic code via [`MarainError::code`]
 /// (each satisfies [`crate::is_valid_symbolic_error_code`]).
@@ -44,6 +48,9 @@ pub enum MarainError {
         actual: IntegrityLevel,
         reason: String,
     },
+    /// A calibration parameter, observation, wager, or sample was non-finite, out of
+    /// range, or contradictory (`E_INVALID_CALIBRATION`).
+    InvalidCalibration { field: &'static str, reason: String },
 }
 
 impl MarainError {
@@ -54,6 +61,7 @@ impl MarainError {
             Self::InvalidProvenanceAtom { .. } => E_INVALID_PROVENANCE_ATOM,
             Self::InvalidEndorsement { .. } => E_INVALID_ENDORSEMENT,
             Self::IntegrityViolation { .. } => E_INTEGRITY_VIOLATION,
+            Self::InvalidCalibration { .. } => E_INVALID_CALIBRATION,
         }
     }
 }
@@ -85,12 +93,14 @@ impl fmt::Display for MarainError {
                 }
                 write!(f, ": {reason}")
             }
+            Self::InvalidCalibration { field, reason } => {
+                write!(f, "{E_INVALID_CALIBRATION}: `{field}`: {reason}")
+            }
         }
     }
 }
 
 impl std::error::Error for MarainError {}
-
 /// Errors produced when decoding a Marain wire frame (text or binary IPC).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
