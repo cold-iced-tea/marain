@@ -127,6 +127,11 @@ Wire output (v0.3 explicit framing):
   (`IntegrityLevel`, `IntegritySink`, `IntegrityEnvelope`) with robust
   declassification (`EndorsementProof`), failing closed with
   `E_INTEGRITY_VIOLATION`. IR-level only: no wire or binary changes.
+- **Decision-theoretic calibration**: `ThresholdBrierRule` (strictly proper
+  scoring of `wager=` with a zero-forfeit abstention floor), `EValueMonitor`
+  (anytime-valid e-value martingale and e-CUSUM over `@tremor`, projected into a
+  wire-valid `@strain`), and `ConformalRiskGate` (finite-sample conformal risk
+  control for auto-settle vs. escalate). IR-level only: no wire or binary changes.
 - **MSRV**: Rust 1.88 (edition 2024).
 - **Formal specification**: see [SPEC.md](SPEC.md).
 

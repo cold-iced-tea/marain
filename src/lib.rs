@@ -10,6 +10,10 @@
 //!    semirings ([`EpistemicGrade`], [`WhyHowPoly`]) and a Biba integrity lattice with
 //!    robust declassification ([`IntegrityEnvelope`], `E_INTEGRITY_VIOLATION`). Pure IR-level
 //!    algebra: it adds no wire or binary syntax.
+//! 6. **Decision-Theoretic Calibration** ([`calibration`]) — the mathematical engine behind
+//!    `Header.wager`, `@tremor`, and `@strain`: a strictly proper threshold-shifted Brier
+//!    rule with zero-forfeit abstention, anytime-valid e-value martingales with e-CUSUM,
+//!    and conformal risk control. It adds no wire or binary syntax.
 //!
 //! # Round-trip guarantee
 //!
@@ -49,6 +53,7 @@
 
 pub mod atom;
 pub mod binary;
+pub mod calibration;
 pub mod codec;
 pub mod error;
 pub mod integrity;
@@ -59,6 +64,11 @@ pub mod semiring;
 
 pub use atom::{decode_atom, encode_atom};
 pub use binary::{BINARY_MAGIC, BINARY_VERSION, decode_binary, encode_binary};
+pub use calibration::{
+    AdaptiveBet, BettingStrategy, ConformalRiskGate, ConformalSample, EValueMonitor, EValueStep,
+    GateDecision, ThresholdBrierRule, WagerAction, score_frame_wager, score_header_wager,
+    split_conformal_quantile,
+};
 pub use codec::{
     decode, decode_aspect_line, decode_foil_line, decode_orth, decode_strain_line,
     decode_tremor_line, encode, encode_aspect_compact, encode_foil_line, encode_orth,
@@ -66,8 +76,8 @@ pub use codec::{
     try_encode,
 };
 pub use error::{
-    DecodeError, E_INTEGRITY_VIOLATION, E_INVALID_ENDORSEMENT, E_INVALID_PROVENANCE_ATOM,
-    E_LIMIT_EXCEEDED, E_ORTH_VIOLATION, EncodeError, MarainError,
+    DecodeError, E_INTEGRITY_VIOLATION, E_INVALID_CALIBRATION, E_INVALID_ENDORSEMENT,
+    E_INVALID_PROVENANCE_ATOM, E_LIMIT_EXCEEDED, E_ORTH_VIOLATION, EncodeError, MarainError,
 };
 pub use integrity::{
     EndorsementProof, IntegrityEnvelope, IntegrityLevel, IntegritySink, check_frame_integrity,
