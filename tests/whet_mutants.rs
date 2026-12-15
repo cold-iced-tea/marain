@@ -691,7 +691,7 @@ fn whet_r4_codec_foil_orth_uid_and_truncation_guards() {
     ));
 
     // Kills foil-marain-4695ffeb (src/codec.rs:151): encode_uid newline separator between lines
-    let mut uid_header = Header::new("default");
+    let mut uid_header = Header::v03("default");
     uid_header.quarantined = None;
     uid_header.loop_signal = LoopSignal::new("ok", 0);
     let uid_frame = Frame {

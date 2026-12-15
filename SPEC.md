@@ -33,12 +33,14 @@ Shipped machine-readable grammar and model prompt reference:
 >    complete unit from a carrier that delimits its length (such as an MCP JSON
 >    string or length-prefixed stdio framing). No consumer may split Marain-1
 >    frames by line or stream them line by line.
-> 4. **Rollout rule**: This release adds the Marain-1 (`@1.0`) encoder and
->    decoder alongside v0.3. Encoding v0.3 stays available, and nothing in
->    `marain` forces callers onto `1.0`. The emitter default remains v0.3: a
->    frame whose header carries `None` or `Some("0.3")` still encodes as v0.3.
->    Emitting Marain-1 (`@1.0`) is opt-in via `header.version = Some("1.0")`.
->    Switching downstream defaults is a separate later step.
+> 4. **Default rule**: Marain-1 (`@1.0`) is the default emitter.
+>    `Header::new` sets `version = Some(DEFAULT_VERSION)` (`"1.0"`). v0.3 stays
+>    available explicitly: `Header::v03` / `Some(V03_VERSION)` encodes
+>    `@ok/0.3`, byte-identical to the pre-switch v0.3 emitter, and `None` still
+>    encodes the legacy unversioned `@ok` header. Decoding is unchanged. A
+>    headerless UID frame decodes with `Some(HEADERLESS_UID_VERSION)`
+>    (`"0.3"`), frozen independently of the default. Rollback is pointing
+>    `DEFAULT_VERSION` back at `V03_VERSION`; there is no data step.
 
 ## Design Guarantees
 
@@ -359,7 +361,9 @@ header starts with `@ok ` or `@ok/<ver> `:
   reconstructed as `file + ":" + member` in original order).
 - Standalone line decoders (`decode_aspect_line`, `decode_tremor_line`,
   `decode_strain_line`, `decode_foil_line`) accept both Marain-1 and v0.3 line
-  forms; standalone encoders emit Marain-1 form.
+  forms; standalone encoders (`encode_aspect_compact`, `encode_tremor_line`,
+  `encode_strain_line`, `encode_foil_line`) emit the v0.3 line form, which
+  stored digests (for example Leyline writ and tremor stores) depend on.
 
 ## Line, Field, and Frame Size Limits
 

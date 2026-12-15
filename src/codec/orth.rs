@@ -21,7 +21,7 @@ use super::validate::{validate_aspect, validate_foil, validate_strain, validate_
 fn is_orth_version(version: Option<&str>) -> bool {
     matches!(
         version,
-        Some(crate::model::PROTOCOL_VERSION | crate::model::MARAIN1_VERSION)
+        Some(crate::model::V03_VERSION | crate::model::MARAIN1_VERSION)
     )
 }
 
@@ -34,7 +34,7 @@ pub fn encode_orth(frame: &Frame) -> Result<String, EncodeError> {
         return Err(EncodeError::OrthViolation {
             reason: format!(
                 "orth boundary requires protocol version {} or {}, got {:?}",
-                crate::model::PROTOCOL_VERSION,
+                crate::model::V03_VERSION,
                 crate::model::MARAIN1_VERSION,
                 frame.header.version
             ),
@@ -92,7 +92,7 @@ pub fn decode_orth(input: &str) -> Result<Frame, DecodeError> {
             line: 1,
             reason: format!(
                 "orth boundary requires protocol version {} or {}, got {:?}",
-                crate::model::PROTOCOL_VERSION,
+                crate::model::V03_VERSION,
                 crate::model::MARAIN1_VERSION,
                 frame.header.version
             ),

@@ -3,7 +3,7 @@
 //!
 //! # Substrates
 //! 1. **Canonical Semantic IR** ([`model`], [`limits`], [`error`])
-//! 2. **LLM-Text UID Wire Codec** ([`codec`], [`atom`]) — `@ok/0.3` with full v0.2.1 backward decoding
+//! 2. **LLM-Text UID Wire Codec** ([`codec`], [`atom`]) — Marain-1 `@1.0` by default, explicit `@ok/0.3`, with full v0.2.1 backward decoding
 //! 3. **Deterministic Zero-Dep Binary IPC Codec** ([`binary`]) — bounded allocation, IR-exact round-trip
 //! 4. **Scry Display-Primitive Projection Adapter** ([`scry`])
 //! 5. **Provenance & Integrity Algebra** ([`semiring`], [`integrity`]) — exact `K`-relation
@@ -85,12 +85,13 @@ pub use integrity::{
     is_valid_verifier_id,
 };
 pub use model::{
-    AspectDigest, AttentionCue, Confidence, CpgRole, CutoverState, Direction, Durability,
-    EdgeGroup, EdgeUnit, EditFrame, EgoEdge, EgoMap, EgoNode, FederatedId, FederatedSlice, Foil,
-    Frame, FrameBody, Header, Hearsay, Illocution, LoopSignal, MARAIN1_VERSION, Marker, MatchKind,
-    NavEdge, NavFrame, PROTOCOL_VERSION, Provenance, SliceEntry, StagedCutover, Strain,
-    StrainTrend, SymbolRecord, SymbolicError, Tally, TallyKind, Tremor, TremorKind,
-    is_valid_loop_action, is_valid_symbolic_error_code, is_valid_tally_digest,
+    AspectDigest, AttentionCue, Confidence, CpgRole, CutoverState, DEFAULT_VERSION, Direction,
+    Durability, EdgeGroup, EdgeUnit, EditFrame, EgoEdge, EgoMap, EgoNode, FederatedId,
+    FederatedSlice, Foil, Frame, FrameBody, HEADERLESS_UID_VERSION, Header, Hearsay, Illocution,
+    LoopSignal, MARAIN1_VERSION, Marker, MatchKind, NavEdge, NavFrame, Provenance, SliceEntry,
+    StagedCutover, Strain, StrainTrend, SymbolRecord, SymbolicError, Tally, TallyKind, Tremor,
+    TremorKind, V03_VERSION, is_valid_loop_action, is_valid_symbolic_error_code,
+    is_valid_tally_digest,
 };
 pub use scry::{ScryPrimitive, ScryProjection, project_to_scry, try_project_to_scry};
 pub use semiring::{EpistemicGrade, EvidenceBasis, PathGrade, Semiring, WhyHowPoly, natural_le};
