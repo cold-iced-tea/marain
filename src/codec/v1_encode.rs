@@ -535,7 +535,7 @@ pub(super) fn encode_v1_aspect_to<W: TextSink>(out: &mut W, aspect: &AspectDiges
     }
 }
 
-fn encode_v1_strain<W: TextSink>(out: &mut W, strain: &Strain) {
+pub(super) fn encode_v1_strain<W: TextSink>(out: &mut W, strain: &Strain) {
     out.push_str("@strain ");
     write_v1_atom(out, &strain.subject);
     out.push(' ');
@@ -583,7 +583,7 @@ fn encode_v1_hearsay<W: TextSink>(out: &mut W, hearsay: &Hearsay) {
     }
 }
 
-fn encode_v1_tremor<W: TextSink>(out: &mut W, tremor: &Tremor) {
+pub(super) fn encode_v1_tremor<W: TextSink>(out: &mut W, tremor: &Tremor) {
     out.push_str("@tremor ");
     out.push_str(tremor.kind.as_str());
     out.push(' ');
@@ -608,7 +608,7 @@ fn encode_v1_tremor<W: TextSink>(out: &mut W, tremor: &Tremor) {
     }
 }
 
-fn encode_v1_foil<W: TextSink>(out: &mut W, foil: &Foil) {
+pub(super) fn encode_v1_foil<W: TextSink>(out: &mut W, foil: &Foil) {
     out.push_str("@foil ");
     write_v1_atom(out, &foil.foil_id);
     out.push(' ');

@@ -1,10 +1,39 @@
 use crate::limits::{MAX_ERROR_CODE_LEN, MAX_TALLY_DIGEST_LEN, MIN_TALLY_DIGEST_HEX};
 
-/// Current Marain wire protocol version emitted by default (v0.3 rollout default).
-pub const PROTOCOL_VERSION: &str = "0.3";
+/// Marain v0.3 wire protocol version token (explicit `@ok/0.3` framing, opt-in via [`Header::v03`]).
+pub const V03_VERSION: &str = "0.3";
 
-/// Marain-1 (A6 "sigil rings") wire protocol version (opt-in via `header.version = Some("1.0")`).
+/// Marain-1 (A6 "sigil rings") wire protocol version token (`@1.0`).
 pub const MARAIN1_VERSION: &str = "1.0";
+
+/// Wire protocol version emitted by the default constructor [`Header::new`] (Marain-1).
+///
+/// Rolling back the default means pointing this at [`V03_VERSION`]; no data step is needed
+/// because every version stays decodable.
+pub const DEFAULT_VERSION: &str = MARAIN1_VERSION;
+
+/// Version assigned on decode to a headerless UID frame (one that starts directly with a body
+/// line, as emitted by [`crate::encode_uid`]). Headerless UID framing is a v0.3 form, so this is
+/// frozen at `"0.3"` and is deliberately independent of [`DEFAULT_VERSION`]: stored and corpus
+/// frames must keep decoding exactly as they did before the default changed.
+pub const HEADERLESS_UID_VERSION: &str = "0.3";
+
+/// Header versions the legacy `@ok/<ver>` decoder accepts. Any other `0.x` (for example
+/// `@ok/0.9`) fails closed with `DecodeError::UnsupportedVersion`.
+pub(crate) const LEGACY_VERSIONS: &[&str] = &["0.1", "0.2", "0.2.1", V03_VERSION];
+
+/// Returns true iff `version` is a known legacy (`@ok/<ver>`) header version.
+#[inline]
+pub(crate) fn is_legacy_version(version: &str) -> bool {
+    LEGACY_VERSIONS.contains(&version)
+}
+
+/// Returns true iff `version` is a header version this crate can encode and decode:
+/// a known legacy version or Marain-1 (`"1.0"`).
+#[inline]
+pub(crate) fn is_supported_version(version: &str) -> bool {
+    version == MARAIN1_VERSION || is_legacy_version(version)
+}
 
 /// Returns true iff `version` selects the Marain-1 (A6) surface notation (`"1.0"`).
 #[inline]
@@ -600,10 +629,27 @@ pub struct Header {
 }
 
 impl Header {
-    /// Create a v0.3 header with sensible defaults.
+    /// Create a header in the default wire version ([`DEFAULT_VERSION`], Marain-1 `@1.0`).
     pub fn new(task: impl Into<String>) -> Self {
+        Self::with_version(task, DEFAULT_VERSION)
+    }
+
+    /// Create an explicit Marain v0.3 (`@ok/0.3`) header with canonical defaults.
+    pub fn v03(task: impl Into<String>) -> Self {
+        Self::with_version(task, V03_VERSION)
+    }
+
+    /// Header assigned to a headerless UID frame on decode (frozen v0.3 semantics).
+    pub(crate) fn headerless_uid_default() -> Self {
+        let mut h = Self::with_version("default", HEADERLESS_UID_VERSION);
+        h.quarantined = None;
+        h.loop_signal = LoopSignal::new("ok", 0);
+        h
+    }
+
+    fn with_version(task: impl Into<String>, version: &str) -> Self {
         Self {
-            version: Some(PROTOCOL_VERSION.to_owned()),
+            version: Some(version.to_owned()),
             task: task.into(),
             updated: 0,
             inv: Vec::new(),
@@ -617,32 +663,12 @@ impl Header {
 
     /// Create a Marain-1 (v1.0, A6 "sigil rings") header with canonical defaults.
     pub fn v1(task: impl Into<String>) -> Self {
-        Self {
-            version: Some(MARAIN1_VERSION.to_owned()),
-            task: task.into(),
-            updated: 0,
-            inv: Vec::new(),
-            quarantined: Some(0),
-            loop_signal: LoopSignal::new("ok", 1),
-            illocution: None,
-            durability: None,
-            wager: None,
-        }
+        Self::with_version(task, MARAIN1_VERSION)
     }
 
     /// Create a v0.2.1 header for legacy wire compatibility.
     pub fn v021(task: impl Into<String>) -> Self {
-        Self {
-            version: Some("0.2.1".to_owned()),
-            task: task.into(),
-            updated: 0,
-            inv: Vec::new(),
-            quarantined: Some(0),
-            loop_signal: LoopSignal::new("ok", 1),
-            illocution: None,
-            durability: None,
-            wager: None,
-        }
+        Self::with_version(task, "0.2.1")
     }
 
     /// Builder helper to set the illocutionary act.

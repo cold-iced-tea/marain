@@ -332,6 +332,12 @@ fn read_header(r: &mut Reader<'_>) -> Result<Header, DecodeError> {
                 ),
             });
         }
+        if !crate::model::is_supported_version(v) {
+            return Err(DecodeError::UnsupportedVersion {
+                line: 0,
+                version: v.to_owned(),
+            });
+        }
     }
     let task = r.read_str()?;
     if is_blank_or_invisible(&task) {

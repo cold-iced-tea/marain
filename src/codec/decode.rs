@@ -230,10 +230,7 @@ pub(super) fn decode_inner(
         && !first_line.starts_with("@ok")
         && is_headerless_uid_start(first_line)
     {
-        let mut h = Header::new("default");
-        h.quarantined = None;
-        h.loop_signal = LoopSignal::new("ok", 0);
-        (1, h)
+        (1, Header::headerless_uid_default())
     } else {
         let (ln, header_line) = cur.next_line().unwrap();
         (ln, parse_header(header_line, ln)?)
@@ -636,7 +633,7 @@ fn parse_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
                 ),
             });
         }
-        if !v.starts_with("0.") {
+        if !crate::model::is_legacy_version(&v) {
             return Err(DecodeError::UnsupportedVersion {
                 line: line_no,
                 version: v,

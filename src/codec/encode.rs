@@ -83,7 +83,13 @@ pub fn try_encode(frame: &Frame) -> Result<String, EncodeError> {
 /// omits unrequested `@ok` header noise (when header has default/empty metadata)
 /// and omits `sig=`/`body=`/`doc=` hashes on [`SymbolRecord`]s, while still
 /// strictly enforcing Threat 4 hash pins on `@edit` and `@cutover` frames.
+///
+/// Headerless UID framing is a v0.3 form. Marain-1 (`@1.0`) frames have no headerless
+/// variant, so they are emitted in full canonical Marain-1 form (same as [`try_encode`]).
 pub fn encode_uid(frame: &Frame) -> Result<String, EncodeError> {
+    if crate::model::is_marain1_version(frame.header.version.as_deref()) {
+        return try_encode(frame);
+    }
     validate_frame(frame)?;
     let mut out = String::with_capacity(estimate_text_capacity(frame));
     let header_is_default = frame.header.task == "default"
@@ -95,7 +101,7 @@ pub fn encode_uid(frame: &Frame) -> Result<String, EncodeError> {
         && frame.header.illocution.is_none()
         && frame.header.durability.is_none()
         && frame.header.wager.is_none()
-        && frame.header.version.as_deref() == Some(crate::model::PROTOCOL_VERSION);
+        && frame.header.version.as_deref() == Some(crate::model::HEADERLESS_UID_VERSION);
     let body_and_markers_empty = matches!(frame.body, FrameBody::Empty) && frame.markers.is_empty();
     if !header_is_default || body_and_markers_empty {
         encode_header(&mut out, &frame.header);
@@ -198,7 +204,7 @@ fn push_u64<W: TextSink>(out: &mut W, mut n: u64) {
 }
 
 fn is_v03_explicit(header: &Header) -> bool {
-    header.version.as_deref() == Some(crate::model::PROTOCOL_VERSION)
+    header.version.as_deref() == Some(crate::model::V03_VERSION)
 }
 
 pub(super) fn encode_unchecked<W: TextSink>(out: &mut W, frame: &Frame) {

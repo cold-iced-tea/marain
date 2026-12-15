@@ -1757,7 +1757,7 @@ pub(super) fn parse_v1_aspect(line: &str, line_no: usize) -> Result<AspectDigest
     })
 }
 
-fn parse_v1_strain(line: &str, line_no: usize) -> Result<Strain, DecodeError> {
+pub(super) fn parse_v1_strain(line: &str, line_no: usize) -> Result<Strain, DecodeError> {
     let rest = expect_prefix(line, "@strain ", line_no)?;
     let (subject, rest) = decode_v1_atom_prefix(rest, line_no)?;
     require_decoded_pin("strain.subject", &subject, line_no)?;
@@ -2086,7 +2086,7 @@ fn parse_v1_hearsay(rest: &str, line_no: usize) -> Result<Hearsay, DecodeError> 
     })
 }
 
-fn parse_v1_tremor(line: &str, line_no: usize) -> Result<Tremor, DecodeError> {
+pub(super) fn parse_v1_tremor(line: &str, line_no: usize) -> Result<Tremor, DecodeError> {
     let rest = expect_prefix(line, "@tremor ", line_no)?;
     let (kind_tok, rest) = decode_v1_atom_prefix(rest, line_no)?;
     let kind = TremorKind::parse(&kind_tok).ok_or_else(|| DecodeError::Syntax {
@@ -2152,7 +2152,7 @@ fn parse_v1_tremor(line: &str, line_no: usize) -> Result<Tremor, DecodeError> {
     })
 }
 
-fn parse_v1_foil(line: &str, line_no: usize) -> Result<Foil, DecodeError> {
+pub(super) fn parse_v1_foil(line: &str, line_no: usize) -> Result<Foil, DecodeError> {
     let rest = expect_prefix(line, "@foil ", line_no)?;
     let (foil_id, rest) = decode_v1_atom_prefix(rest, line_no)?;
     if is_blank_or_invisible(&foil_id) {

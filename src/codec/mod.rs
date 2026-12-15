@@ -15,8 +15,8 @@ pub use decode::decode;
 pub use encode::{encode, encode_uid, try_encode};
 pub use orth::{
     decode_aspect_line, decode_foil_line, decode_orth, decode_strain_line, decode_tremor_line,
-    encode_aspect_compact, encode_foil_line, encode_orth, encode_strain_line, encode_tremor_line,
-    fit_aspect_budget, format_canonical_float,
+    encode_aspect_compact, encode_aspect_compact_v1, encode_foil_line, encode_orth,
+    encode_strain_line, encode_tremor_line, fit_aspect_budget, format_canonical_float,
 };
 
 pub(crate) use orth::{canonical_aspect_bytes, canonical_text_frame_bytes};

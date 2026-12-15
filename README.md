@@ -73,7 +73,7 @@ let bytes = encode_binary(&frame).expect("valid binary IPC frame");
 assert_eq!(decode_binary(&bytes).expect("reversible binary decode"), frame);
 ```
 
-Wire output (v0.3 explicit framing):
+Wire output (v0.3 explicit framing, from `version: Some("0.3")`; `Header::new` would emit `@1.0`):
 
 ```text
 @ok/0.3 task=r7 updated=1 inv=[c1] quarantined=0 loop=ok(1) act=ASSERT dur=durable
@@ -82,6 +82,37 @@ Wire output (v0.3 explicit framing):
     src/api.rs:login x2 role=source
     src/api.rs:refresh role=source
 ```
+
+## Default wire version
+
+Marain-1 (`@1.0`, A6 "sigil rings") is the default output. `Header::new(task)`
+builds a header with `version = Some(DEFAULT_VERSION)` (`"1.0"`), so
+`try_encode` / `encode` of a frame built from it emits `@1.0 ...`.
+
+- **Explicit v0.3**: build the header with `Header::v03(task)` (or set
+  `header.version = Some(V03_VERSION.into())`). Its output is byte-identical to
+  the v0.3 emitter before the switch. Leyline exposes the same choice as
+  `--format marain-v03` or `LEYLINE_MARAIN_FORMAT=marain-v03`.
+- **Legacy unversioned**: `header.version = None` still encodes the
+  unversioned `@ok task=...` header, and decodes back to `None`.
+- **Decoding is unchanged**: every v0.1, v0.2.1, v0.3 and `@1.0` frame decodes
+  exactly as before. A headerless UID frame (as written by `encode_uid`) decodes
+  with `version = Some(HEADERLESS_UID_VERSION)` (`"0.3"`), which is frozen and
+  independent of `DEFAULT_VERSION`. Only `@1.0` selects Marain-1. Any other
+  `@<major>` with major >= 1 is `UnsupportedVersion`, and `@ok/` accepts only
+  0.x versions. Frames are decoded whole, from a length-delimited carrier.
+- **`encode_uid`** keeps its headerless form for v0.3 frames. A Marain-1 frame
+  has no headerless form, so `encode_uid` emits it in full.
+- **Standalone line encoders** (`encode_aspect_compact`, `encode_foil_line`,
+  `encode_strain_line`, `encode_tremor_line`) still emit the v0.3 line form;
+  `encode_aspect_compact_v1` emits the compact `@aspect` line in Marain-1 form. The
+  matching line decoders accept both the v0.3 and the canonical Marain-1 line
+  forms. The v0.3 parse runs first, so lines accepted before decode unchanged.
+- **Rollback**: point `DEFAULT_VERSION` back at `V03_VERSION`. No data step is
+  needed, because stored frames carry their own version.
+
+`PROTOCOL_VERSION` was removed. Use `V03_VERSION` for the v0.3 token and
+`DEFAULT_VERSION` for the default. Removing it changed no decode behavior.
 
 ## Features
 
@@ -117,7 +148,7 @@ Wire output (v0.3 explicit framing):
   ambiguity; duplicate attributes and inconsistent truncation counts are
   rejected fail-closed.
 - **Strict `orth` cloister boundary (`orth` = strict bijective wire boundary)**:
-  `encode_orth` / `decode_orth` enforce canonical v0.3 wire format across
+  `encode_orth` / `decode_orth` enforce canonical Marain-1 or v0.3 wire format across
   cloister walls, rejecting loose prose, unpinned `@hearsay`, duplicate
   attributes, or non-canonical re-encodings with `E_ORTH_VIOLATION`.
 - **Provenance & integrity algebra**: exact `K`-relation semirings
@@ -134,9 +165,8 @@ Wire output (v0.3 explicit framing):
   control for auto-settle vs. escalate). IR-level only: no wire or binary changes.
 - **Marain-1 (v1.0, A6 "sigil rings")**: compact sigil-and-ring surface notation
   (`@1.0 <task> ...`) with frame-local `%n` ego rings, ~30% fewer tokens than
-  v0.3 (~54% on `@ego`), and zero alias layer. **Rollout rule**: v0.3 remains
-  the default emitter (`header.version = None` or `Some("0.3")`); emitting
-  Marain-1 is opt-in via `header.version = Some("1.0")` (`Header::v1(task)`).
+  v0.3 (~54% on `@ego`), and zero alias layer. Marain-1 is the **default**
+  emitter: see [Default wire version](#default-wire-version).
   Decoder-enforceable grammar and prompt card ship in
   [grammar/marain-1.gbnf](grammar/marain-1.gbnf) and
   [grammar/marain-1-syntax-card.txt](grammar/marain-1-syntax-card.txt).

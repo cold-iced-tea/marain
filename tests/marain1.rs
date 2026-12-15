@@ -9,7 +9,7 @@ use marain::atom::decode_quoted_prefix;
 use marain::{
     Confidence, DecodeError, Direction, EdgeGroup, EdgeUnit, EgoEdge, EgoMap, EgoNode, Frame,
     FrameBody, Header, Illocution, IntegritySink, MARAIN1_VERSION, Marker, NavEdge, NavFrame,
-    PROTOCOL_VERSION, Provenance, check_frame_integrity, classify_frame_integrity, decode,
+    Provenance, V03_VERSION, check_frame_integrity, classify_frame_integrity, decode,
     decode_binary, decode_orth, encode, encode_binary, encode_orth, try_encode,
 };
 
@@ -102,7 +102,7 @@ fn marain1_corpus_roundtrip_and_verdict_parity() {
         assert_eq!(decode_binary(&bin).expect("binary decode"), decoded_v1);
 
         // decode_orth parity: compare on all canonical v0.3 frames
-        let v03_is_03 = frame_v03.header.version.as_deref() == Some(PROTOCOL_VERSION);
+        let v03_is_03 = frame_v03.header.version.as_deref() == Some(V03_VERSION);
         let v1_orth = decode_orth(&v1_wire);
         if v03_is_03 {
             let v03_orth = decode_orth(v03_wire);
@@ -507,17 +507,30 @@ fn marain1_version_dispatch_and_unsupported_versions() {
         );
     }
 
-    // Rollout rule: default emitter stays v0.3; None stays @ok; 1.0 is opt-in
+    // Default rule: Header::new emits Marain-1 (@1.0); v0.3 is explicit via Header::v03;
+    // None stays legacy unversioned @ok.
     let f_default = Frame {
         header: Header::new("t1"),
         body: FrameBody::Empty,
         markers: vec![],
     };
     let w_default = try_encode(&f_default).unwrap();
-    assert!(w_default.starts_with("@ok/0.3 "));
+    assert_eq!(w_default, "@1.0 t1");
     assert_eq!(decode(&w_default).unwrap(), f_default);
 
-    let mut f_none = f_default.clone();
+    let f_v03 = Frame {
+        header: Header::v03("t1"),
+        body: FrameBody::Empty,
+        markers: vec![],
+    };
+    let w_v03 = try_encode(&f_v03).unwrap();
+    assert_eq!(
+        w_v03,
+        "@ok/0.3 task=t1 updated=0 inv=[] quarantined=0 loop=ok(1)"
+    );
+    assert_eq!(decode(&w_v03).unwrap(), f_v03);
+
+    let mut f_none = f_v03.clone();
     f_none.header.version = None;
     let w_none = try_encode(&f_none).unwrap();
     assert!(w_none.starts_with("@ok task=t1 "));

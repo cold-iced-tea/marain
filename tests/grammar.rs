@@ -85,7 +85,7 @@ fn atom_escaping_and_surrogate_pairs() {
 
 #[test]
 fn symbol_records_read_and_find_with_body_match_and_verbatim_src() {
-    let mut header = Header::new("r7");
+    let mut header = Header::v03("r7");
     header.quarantined = Some(1);
     let f = Frame {
         header,
@@ -232,7 +232,7 @@ fn grouped_navigation_multiplicity_and_truncation() {
 
 #[test]
 fn not_found_body_and_trailing_quarantine() {
-    let mut header = Header::new("miss1");
+    let mut header = Header::v03("miss1");
     header.quarantined = Some(1);
     let f = Frame {
         header,
@@ -329,7 +329,7 @@ short";
 #[test]
 fn try_encode_validation_errors() {
     let zero_mult = Frame {
-        header: Header::new("e1"),
+        header: Header::v03("e1"),
         body: FrameBody::Navigation(NavFrame {
             root: "a.rs:f".into(),
             groups: vec![EdgeGroup {
@@ -350,7 +350,7 @@ fn try_encode_validation_errors() {
     ));
 
     let bad_total = Frame {
-        header: Header::new("e2"),
+        header: Header::v03("e2"),
         body: FrameBody::Navigation(NavFrame {
             root: "a.rs:f".into(),
             groups: vec![EdgeGroup {
