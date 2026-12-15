@@ -70,10 +70,10 @@ pub use calibration::{
     split_conformal_quantile,
 };
 pub use codec::{
-    decode, decode_aspect_line, decode_foil_line, decode_orth, decode_strain_line,
+    LenientOptions, decode, decode_aspect_line, decode_foil_line, decode_orth, decode_strain_line,
     decode_tremor_line, encode, encode_aspect_compact, encode_aspect_compact_v1, encode_foil_line,
     encode_orth, encode_strain_line, encode_tremor_line, encode_uid, fit_aspect_budget,
-    format_canonical_float, try_encode,
+    format_canonical_float, parse_llm, parse_llm_with_options, try_encode,
 };
 pub use error::{
     DecodeError, E_INTEGRITY_VIOLATION, E_INVALID_CALIBRATION, E_INVALID_ENDORSEMENT,

@@ -10,7 +10,7 @@ use crate::limits::{
 use crate::model::{AspectDigest, Foil, Frame, Marker, Strain, Tremor};
 
 use super::check_dec_limit;
-use super::decode::decode_inner;
+use super::decode::{LenientOptions, decode_inner};
 use super::decode_markers::{parse_aspect, parse_foil, parse_strain, parse_tremor};
 use super::encode::{
     encode_aspect, encode_aspect_to, encode_foil, encode_strain, encode_tremor, encode_unchecked,
@@ -91,24 +91,26 @@ pub fn decode_orth(input: &str) -> Result<Frame, DecodeError> {
             reason: "empty input is not a valid orth frame".to_owned(),
         });
     }
-    let frame = decode_inner(input, false, false).map_err(|e| DecodeError::OrthViolation {
-        line: match &e {
-            DecodeError::Syntax { line, .. }
-            | DecodeError::InvalidAtom { line, .. }
-            | DecodeError::InvalidNumber { line, .. }
-            | DecodeError::InconsistentTruncation { line, .. }
-            | DecodeError::InvalidSourceSpan { line, .. }
-            | DecodeError::MissingHashPin { line, .. }
-            | DecodeError::InvalidIllocution { line, .. }
-            | DecodeError::InvalidErrorCode { line, .. }
-            | DecodeError::InvalidTallyDigest { line, .. }
-            | DecodeError::InvalidFloat { line, .. }
-            | DecodeError::OrthViolation { line, .. }
-            | DecodeError::InvalidFoil { line, .. }
-            | DecodeError::UnsupportedVersion { line, .. } => *line,
-            _ => 1,
-        },
-        reason: e.to_string(),
+    let frame = decode_inner(input, false, false, &LenientOptions::strict()).map_err(|e| {
+        DecodeError::OrthViolation {
+            line: match &e {
+                DecodeError::Syntax { line, .. }
+                | DecodeError::InvalidAtom { line, .. }
+                | DecodeError::InvalidNumber { line, .. }
+                | DecodeError::InconsistentTruncation { line, .. }
+                | DecodeError::InvalidSourceSpan { line, .. }
+                | DecodeError::MissingHashPin { line, .. }
+                | DecodeError::InvalidIllocution { line, .. }
+                | DecodeError::InvalidErrorCode { line, .. }
+                | DecodeError::InvalidTallyDigest { line, .. }
+                | DecodeError::InvalidFloat { line, .. }
+                | DecodeError::OrthViolation { line, .. }
+                | DecodeError::InvalidFoil { line, .. }
+                | DecodeError::UnsupportedVersion { line, .. } => *line,
+                _ => 1,
+            },
+            reason: e.to_string(),
+        }
     })?;
     if !is_orth_version(frame.header.version.as_deref()) {
         return Err(DecodeError::OrthViolation {
