@@ -114,6 +114,23 @@ builds a header with `version = Some(DEFAULT_VERSION)` (`"1.0"`), so
 `PROTOCOL_VERSION` was removed. Use `V03_VERSION` for the v0.3 token and
 `DEFAULT_VERSION` for the default. Removing it changed no decode behavior.
 
+## Asymmetric I/O (Lenient LLM-Writer Ingest)
+
+Deterministic Rust emission (`encode` / `try_encode`) and strict tool-to-tool wire
+verification (`decode` / `decode_orth`) remain strictly canonical. For untrusted or
+LLM-authored drafts, opt in explicitly with `parse_llm` or `parse_llm_with_options`
+(`LenientOptions`), which normalize three mechanical writer traps before canonical
+re-emission (`decode(&try_encode(&frame)?) == Ok(frame)`):
+
+- **v0.3 group leaf-count lookahead**: accepts omitted or mismatched v0.3 edge-group
+  peer/unit counts and computes them from actual parsed leaves without pre-allocating
+  from untrusted counts (`@1.0` unaffected).
+- **Marain-1 (`@1.0`) redundant `x1`**: accepts `x1` on single-call navigation leaves
+  and normalizes to canonical count `1` (v0.3 unaffected).
+- **Marain-1 (`@1.0`) lexical provenance aliases**: accepts `<heur` (heuristic `<~` /
+  `~>` / `~`) and `<exact` (exact `<=` / `=>` / `=`) in A6 ring positions with exact
+  token boundaries (v0.3 unaffected).
+
 ## Features
 
 - **Zero runtime dependencies**: pure Rust (`std` only, edition 2024).

@@ -11,7 +11,7 @@ mod validate;
 
 use crate::error::{DecodeError, EncodeError};
 
-pub use decode::decode;
+pub use decode::{LenientOptions, decode, parse_llm, parse_llm_with_options};
 pub use encode::{encode, encode_uid, try_encode};
 pub use orth::{
     decode_aspect_line, decode_foil_line, decode_orth, decode_strain_line, decode_tremor_line,

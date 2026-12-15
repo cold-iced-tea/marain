@@ -136,9 +136,82 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// Decode a Marain wire string (v0.3 or v0.2.1/v0.1) back into a [`Frame`].
+/// Configuration for [`parse_llm_with_options`] (explicit opt-in lenient LLM-writer ingest).
+///
+/// Each flag enables a single mechanical normalization for untrusted or LLM-authored drafts.
+/// All flags default to `true` via [`LenientOptions::default`].
+///
+/// # Asymmetric I/O Contract
+/// Lenient parsing is strictly for untrusted/LLM-authored drafts before canonical strict
+/// re-emission via [`try_encode`](crate::try_encode) or [`encode`](crate::encode).
+/// Strict tool-to-tool wire verification MUST continue to use [`decode`](crate::decode)
+/// or [`decode_orth`](crate::decode_orth).
+///
+/// For every input accepted by [`parse_llm`] / [`parse_llm_with_options`], the returned
+/// [`Frame`] is normalized so that `decode(&try_encode(&frame)?) == Ok(frame)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LenientOptions {
+    /// In v0.3 (`@ok/0.3`, legacy `@ok`, or headerless UID) navigation edge-group headers,
+    /// accept omitted or mismatched peer/unit counts and normalize them from the actual
+    /// parsed leaves without pre-allocating from untrusted counts.
+    /// Has no effect on Marain-1 (`@1.0`) frames.
+    pub normalize_v03_group_counts: bool,
+    /// In Marain-1 (`@1.0`) navigation leaves, accept redundant `x1` multiplicity on
+    /// single-call leaves and normalize to canonical count `1` (omitted on re-encode).
+    /// Has no effect on v0.3 frames.
+    pub allow_v1_redundant_x1: bool,
+    /// In Marain-1 (`@1.0`) frames, accept explicit lexical provenance aliases `<heur`
+    /// (heuristic `<~` / `~>` / `~`) and `<exact` (exact `<=` / `=>` / `=`) in A6 ring
+    /// positions. Has no effect on v0.3 frames.
+    pub allow_v1_provenance_aliases: bool,
+}
+
+impl Default for LenientOptions {
+    fn default() -> Self {
+        Self {
+            normalize_v03_group_counts: true,
+            allow_v1_redundant_x1: true,
+            allow_v1_provenance_aliases: true,
+        }
+    }
+}
+
+impl LenientOptions {
+    /// Returns options with every lenient normalization disabled (strict [`decode`] semantics).
+    pub const fn strict() -> Self {
+        Self {
+            normalize_v03_group_counts: false,
+            allow_v1_redundant_x1: false,
+            allow_v1_provenance_aliases: false,
+        }
+    }
+}
+
+/// Decode a Marain wire string (Marain-1 `@1.0`, v0.3, or v0.2.1/v0.1) strictly into a [`Frame`].
 pub fn decode(input: &str) -> Result<Frame, DecodeError> {
-    decode_inner(input, true, true)
+    decode_inner(input, true, true, &LenientOptions::strict())
+}
+
+/// Parse an untrusted/LLM-authored Marain draft with default [`LenientOptions`].
+///
+/// This is an explicit opt-in lenient ingest helper for asymmetric I/O: LLMs may emit
+/// mechanical deviations (v0.3 omitted/mismatched group leaf counts, Marain-1 redundant
+/// `x1` leaf multiplicity, or Marain-1 `<heur` / `<exact` lexical provenance aliases),
+/// which are normalized into a canonical [`Frame`] that re-encodes to strict wire form
+/// (`decode(&try_encode(&frame)?) == Ok(frame)`).
+///
+/// Never use this for strict tool-to-tool wire verification; use [`decode`] or
+/// [`decode_orth`](crate::decode_orth) instead.
+pub fn parse_llm(input: &str) -> Result<Frame, DecodeError> {
+    parse_llm_with_options(input, &LenientOptions::default())
+}
+
+/// Parse an untrusted/LLM-authored Marain draft with explicit [`LenientOptions`].
+///
+/// When all options are `false` ([`LenientOptions::strict`]), this behaves identically to
+/// strict [`decode`]. Never use this for strict tool-to-tool wire verification.
+pub fn parse_llm_with_options(input: &str, opts: &LenientOptions) -> Result<Frame, DecodeError> {
+    decode_inner(input, true, true, opts)
 }
 
 fn is_headerless_symbol_line(line: &str) -> bool {
@@ -205,6 +278,7 @@ pub(super) fn decode_inner(
     input: &str,
     check_canonical_len: bool,
     allow_default_header: bool,
+    opts: &LenientOptions,
 ) -> Result<Frame, DecodeError> {
     check_dec_limit("frame.bytes", input.len(), MAX_FRAME_BYTES)?;
     let mut cur = Cursor::new(input);
@@ -214,7 +288,7 @@ pub(super) fn decode_inner(
         });
     };
     if first_line.starts_with("@1.0 ") || first_line == "@1.0" {
-        return super::v1_decode::decode_v1_frame(&mut cur, input, check_canonical_len);
+        return super::v1_decode::decode_v1_frame(&mut cur, input, check_canonical_len, opts);
     }
     if first_line.starts_with('@') && first_line.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
         let ver = first_line[1..]
@@ -261,7 +335,7 @@ pub(super) fn decode_inner(
             let (ln, line) = cur.next_line().unwrap();
             FrameBody::Strain(parse_strain(line, ln)?)
         } else if first.starts_with("@ ") {
-            FrameBody::Navigation(parse_navigation(&mut cur)?)
+            FrameBody::Navigation(parse_navigation(&mut cur, opts)?)
         } else {
             let mut symbols = Vec::new();
             while let Some(next) = cur.peek_line() {
@@ -1100,7 +1174,7 @@ fn parse_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
     })
 }
 
-fn parse_navigation(cur: &mut Cursor<'_>) -> Result<NavFrame, DecodeError> {
+fn parse_navigation(cur: &mut Cursor<'_>, opts: &LenientOptions) -> Result<NavFrame, DecodeError> {
     let Some((line_no, root_line)) = cur.next_line() else {
         return Err(DecodeError::UnexpectedEof {
             context: "reading navigation root",
@@ -1137,7 +1211,7 @@ fn parse_navigation(cur: &mut Cursor<'_>) -> Result<NavFrame, DecodeError> {
             });
         }
         check_dec_limit("nav.groups", groups.len() + 1, MAX_EDGE_GROUPS)?;
-        let group = parse_edge_group(cur, &mut expanded_bytes)?;
+        let group = parse_edge_group(cur, &mut expanded_bytes, opts)?;
         if !seen_groups.insert((
             group.provenance,
             group.direction,
@@ -1158,9 +1232,138 @@ fn parse_navigation(cur: &mut Cursor<'_>) -> Result<NavFrame, DecodeError> {
     Ok(NavFrame { root, groups })
 }
 
+enum ParsedV03GroupCounts {
+    Strict {
+        total_peers: usize,
+        expected_displayed: usize,
+        expected_omitted: usize,
+        unit: EdgeUnit,
+        total_units: u64,
+        expected_disp_units: u64,
+    },
+    Lenient {
+        unit: EdgeUnit,
+        declared_omitted: u64,
+        declared_total_units: u64,
+    },
+}
+
+fn parse_lenient_v03_group_tail(
+    rest: &str,
+    hdr_line_no: usize,
+) -> Result<ParsedV03GroupCounts, DecodeError> {
+    if rest.is_empty() {
+        return Ok(ParsedV03GroupCounts::Lenient {
+            unit: EdgeUnit::Sites,
+            declared_omitted: 0,
+            declared_total_units: 0,
+        });
+    }
+    let rest = expect_prefix(rest, " ", hdr_line_no)?;
+    if let Some(after_total) = rest.strip_prefix("total=") {
+        let (_total_peers, r) = parse_u64_prefix(after_total, "total", hdr_line_no)?;
+        let r = expect_prefix(r, " displayed=", hdr_line_no)?;
+        let (_displayed, r) = parse_u64_prefix(r, "displayed", hdr_line_no)?;
+        let r = expect_prefix(r, " omitted=", hdr_line_no)?;
+        let (omitted, r) = parse_u64_prefix(r, "omitted", hdr_line_no)?;
+        let r = expect_prefix(r, " ", hdr_line_no)?;
+        let (unit_str, r) = parse_unit_name(r, hdr_line_no)?;
+        let unit = EdgeUnit::parse(unit_str).ok_or_else(|| DecodeError::Syntax {
+            line: hdr_line_no,
+            message: format!("unknown edge unit `{unit_str}`"),
+        })?;
+        let r = expect_prefix(r, "=", hdr_line_no)?;
+        let (total_u, r) = parse_u64_prefix(r, "total_units", hdr_line_no)?;
+        let r = expect_prefix(r, "/", hdr_line_no)?;
+        let (_disp_u, r) = parse_u64_prefix(r, "displayed_units", hdr_line_no)?;
+        if !r.is_empty() {
+            return Err(DecodeError::Syntax {
+                line: hdr_line_no,
+                message: format!("unexpected trailing text in edge group header: `{r}`"),
+            });
+        }
+        return Ok(ParsedV03GroupCounts::Lenient {
+            unit,
+            declared_omitted: omitted,
+            declared_total_units: total_u,
+        });
+    }
+    if rest.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        // Uncapped form with declared peer count; never pre-allocate or bound-check
+        // the untrusted declared count here (actual parsed leaves are bounded below).
+        let (_declared_peers, r) = parse_u64_prefix(rest, "peers", hdr_line_no)?;
+        if r.is_empty() {
+            return Ok(ParsedV03GroupCounts::Lenient {
+                unit: EdgeUnit::Sites,
+                declared_omitted: 0,
+                declared_total_units: 0,
+            });
+        }
+        let r = expect_prefix(r, " ", hdr_line_no)?;
+        let (unit_str, r) = parse_unit_name(r, hdr_line_no)?;
+        let unit = EdgeUnit::parse(unit_str).ok_or_else(|| DecodeError::Syntax {
+            line: hdr_line_no,
+            message: format!("unknown edge unit `{unit_str}`"),
+        })?;
+        if r.is_empty() {
+            return Ok(ParsedV03GroupCounts::Lenient {
+                unit,
+                declared_omitted: 0,
+                declared_total_units: 0,
+            });
+        }
+        let r = expect_prefix(r, "=", hdr_line_no)?;
+        let (_total_u, r) = parse_u64_prefix(r, "total_units", hdr_line_no)?;
+        if !r.is_empty() {
+            return Err(DecodeError::Syntax {
+                line: hdr_line_no,
+                message: format!("unexpected trailing text in edge group header: `{r}`"),
+            });
+        }
+        return Ok(ParsedV03GroupCounts::Lenient {
+            unit,
+            declared_omitted: 0,
+            declared_total_units: 0,
+        });
+    }
+    if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+        // Omitted peer count, starting directly with a valid edge unit name (e.g. `sites` or `sites=3`).
+        let (unit_str, r) = parse_unit_name(rest, hdr_line_no)?;
+        let unit = EdgeUnit::parse(unit_str).ok_or_else(|| DecodeError::Syntax {
+            line: hdr_line_no,
+            message: format!("unknown edge unit `{unit_str}`"),
+        })?;
+        if r.is_empty() {
+            return Ok(ParsedV03GroupCounts::Lenient {
+                unit,
+                declared_omitted: 0,
+                declared_total_units: 0,
+            });
+        }
+        let r = expect_prefix(r, "=", hdr_line_no)?;
+        let (_total_u, r) = parse_u64_prefix(r, "total_units", hdr_line_no)?;
+        if !r.is_empty() {
+            return Err(DecodeError::Syntax {
+                line: hdr_line_no,
+                message: format!("unexpected trailing text in edge group header: `{r}`"),
+            });
+        }
+        return Ok(ParsedV03GroupCounts::Lenient {
+            unit,
+            declared_omitted: 0,
+            declared_total_units: 0,
+        });
+    }
+    Err(DecodeError::InvalidNumber {
+        line: hdr_line_no,
+        field: "peers",
+    })
+}
+
 fn parse_edge_group(
     cur: &mut Cursor<'_>,
     expanded_bytes: &mut usize,
+    opts: &LenientOptions,
 ) -> Result<EdgeGroup, DecodeError> {
     let (hdr_line_no, hdr) = cur.next_line().unwrap();
     let rest = expect_prefix(hdr, "  ", hdr_line_no)?;
@@ -1193,10 +1396,19 @@ fn parse_edge_group(
             message: "group.kind must not be empty".to_owned(),
         });
     }
-    let rest = expect_prefix(rest, " ", hdr_line_no)?;
 
-    let (total_peers, expected_displayed, expected_omitted, unit, total_units, expected_disp_units) =
-        if let Some(after_total) = rest.strip_prefix("total=") {
+    let parsed_counts = if opts.normalize_v03_group_counts {
+        parse_lenient_v03_group_tail(rest, hdr_line_no)?
+    } else {
+        let rest = expect_prefix(rest, " ", hdr_line_no)?;
+        let (
+            total_peers,
+            expected_displayed,
+            expected_omitted,
+            unit,
+            total_units,
+            expected_disp_units,
+        ) = if let Some(after_total) = rest.strip_prefix("total=") {
             let (total_peers, r) = parse_usize_prefix(after_total, "total", hdr_line_no)?;
             let r = expect_prefix(r, " displayed=", hdr_line_no)?;
             let (displayed, r) = parse_usize_prefix(r, "displayed", hdr_line_no)?;
@@ -1272,6 +1484,15 @@ fn parse_edge_group(
             }
             (total_peers, total_peers, 0, unit, total_u, total_u)
         };
+        ParsedV03GroupCounts::Strict {
+            total_peers,
+            expected_displayed,
+            expected_omitted,
+            unit,
+            total_units,
+            expected_disp_units,
+        }
+    };
 
     // Parse 4-space and 6-space leaf/scope lines belonging to this group.
     let mut entries = Vec::new();
@@ -1353,15 +1574,6 @@ fn parse_edge_group(
         }
     }
 
-    if entries.len() != expected_displayed {
-        return Err(DecodeError::InconsistentTruncation {
-            line: hdr_line_no,
-            message: format!(
-                "header declared displayed={expected_displayed} (omitted={expected_omitted}) but {} entries were present",
-                entries.len()
-            ),
-        });
-    }
     let actual_disp_units = entries
         .iter()
         .try_fold(0u64, |acc, e| acc.checked_add(u64::from(e.count)))
@@ -1369,14 +1581,58 @@ fn parse_edge_group(
             line: hdr_line_no,
             message: "displayed_units overflowed u64".to_owned(),
         })?;
-    if actual_disp_units != expected_disp_units {
-        return Err(DecodeError::InconsistentTruncation {
-            line: hdr_line_no,
-            message: format!(
-                "header declared displayed_units={expected_disp_units} but entries sum to {actual_disp_units}"
-            ),
-        });
-    }
+
+    let (unit, total_peers, total_units) = match parsed_counts {
+        ParsedV03GroupCounts::Strict {
+            total_peers,
+            expected_displayed,
+            expected_omitted,
+            unit,
+            total_units,
+            expected_disp_units,
+        } => {
+            if entries.len() != expected_displayed {
+                return Err(DecodeError::InconsistentTruncation {
+                    line: hdr_line_no,
+                    message: format!(
+                        "header declared displayed={expected_displayed} (omitted={expected_omitted}) but {} entries were present",
+                        entries.len()
+                    ),
+                });
+            }
+            if actual_disp_units != expected_disp_units {
+                return Err(DecodeError::InconsistentTruncation {
+                    line: hdr_line_no,
+                    message: format!(
+                        "header declared displayed_units={expected_disp_units} but entries sum to {actual_disp_units}"
+                    ),
+                });
+            }
+            (unit, total_peers, total_units)
+        }
+        ParsedV03GroupCounts::Lenient {
+            unit,
+            declared_omitted,
+            declared_total_units,
+        } => {
+            let actual_peers = entries.len();
+            if declared_omitted == 0 {
+                (unit, actual_peers, actual_disp_units)
+            } else if let Ok(omitted_usize) = usize::try_from(declared_omitted)
+                && let Some(norm_total_peers) = actual_peers.checked_add(omitted_usize)
+                && let Some(min_total_units) = actual_disp_units.checked_add(declared_omitted)
+            {
+                (
+                    unit,
+                    norm_total_peers,
+                    declared_total_units.max(min_total_units),
+                )
+            } else {
+                // Adversarial overflow in declared_omitted: fall back to actual parsed counts.
+                (unit, actual_peers, actual_disp_units)
+            }
+        }
+    };
 
     Ok(EdgeGroup {
         provenance,

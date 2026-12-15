@@ -26,8 +26,8 @@ use crate::model::{
 };
 
 use super::decode::{
-    Cursor, expect_prefix, parse_bool_prefix, parse_nonneg_f64_prefix, parse_u8_prefix,
-    parse_u32_prefix, parse_u64_prefix, parse_unit_f64_prefix, parse_usize_prefix,
+    Cursor, LenientOptions, expect_prefix, parse_bool_prefix, parse_nonneg_f64_prefix,
+    parse_u8_prefix, parse_u32_prefix, parse_u64_prefix, parse_unit_f64_prefix, parse_usize_prefix,
     require_decoded_hash_pin, require_decoded_pin,
 };
 use super::orth::{MatchSink, canonical_text_frame_bytes, contains_raw_line_break};
@@ -38,6 +38,48 @@ use super::validate::{
     check_frame_strings, validate_canonical_aspect_digest, validate_ego_reachability,
 };
 use super::{check_dec_limit, invalid_hash_pin_message};
+
+/// Tracks exact byte substitutions made by Marain-1 lenient normalizations so the
+/// canonicality check still verifies every other byte of the frame verbatim.
+struct LenientEdits {
+    base_ptr: usize,
+    base_len: usize,
+    edits: Vec<(usize, usize, &'static str)>,
+}
+
+impl LenientEdits {
+    fn new(input: &str) -> Self {
+        Self {
+            base_ptr: input.as_ptr() as usize,
+            base_len: input.len(),
+            edits: Vec::new(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.edits.is_empty()
+    }
+
+    fn record(&mut self, slice: &str, replacement: &'static str) {
+        let start = slice.as_ptr() as usize - self.base_ptr;
+        let end = start + slice.len();
+        debug_assert!(end <= self.base_len);
+        self.edits.push((start, end, replacement));
+    }
+
+    fn apply(&self, input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut cursor = 0usize;
+        for &(start, end, replacement) in &self.edits {
+            debug_assert!(start >= cursor && end <= input.len());
+            out.push_str(&input[cursor..start]);
+            out.push_str(replacement);
+            cursor = end;
+        }
+        out.push_str(&input[cursor..]);
+        out
+    }
+}
 
 #[inline]
 fn decode_v1_atom_prefix(input: &str, line: usize) -> Result<(String, &str), DecodeError> {
@@ -124,6 +166,29 @@ fn parse_v1_conf_prefix(input: &str) -> Option<(Confidence, &str)> {
     Some((conf, chars.as_str()))
 }
 
+/// Parses a Marain-1 confidence sigil, additionally accepting `<heur` / `<exact` lexical
+/// provenance aliases when `opts.allow_v1_provenance_aliases` is enabled.
+/// Returns `(conf, rest, matched_alias_len)` where `matched_alias_len` is `Some(len)`
+/// only when a lenient lexical alias was matched.
+fn parse_v1_conf_prefix_opt<'a>(
+    input: &'a str,
+    opts: &LenientOptions,
+) -> Option<(Confidence, &'a str, Option<usize>)> {
+    if opts.allow_v1_provenance_aliases {
+        if let Some(r) = input.strip_prefix("<heur")
+            && (r.is_empty() || r.starts_with(' '))
+        {
+            return Some((Confidence::Heuristic, r, Some(5)));
+        }
+        if let Some(r) = input.strip_prefix("<exact")
+            && (r.is_empty() || r.starts_with(' '))
+        {
+            return Some((Confidence::Exact, r, Some(6)));
+        }
+    }
+    parse_v1_conf_prefix(input).map(|(c, r)| (c, r, None))
+}
+
 fn parse_v1_role_prefix(input: &str) -> Option<(CpgRole, &str)> {
     for (kw, role) in [
         ("source", CpgRole::Source),
@@ -140,10 +205,26 @@ fn parse_v1_role_prefix(input: &str) -> Option<(CpgRole, &str)> {
     None
 }
 
-fn parse_v1_nav_arrow(
-    input: &str,
+fn parse_v1_nav_arrow<'a>(
+    input: &'a str,
     line: usize,
-) -> Result<(Provenance, Direction, &str), DecodeError> {
+    opts: &LenientOptions,
+    edits: &mut LenientEdits,
+) -> Result<(Provenance, Direction, &'a str), DecodeError> {
+    if opts.allow_v1_provenance_aliases {
+        if let Some(r) = input.strip_prefix("<heur")
+            && (r.is_empty() || r.starts_with(' '))
+        {
+            edits.record(&input[..5], "<~");
+            return Ok((Provenance::StaticHeuristic, Direction::In, r));
+        }
+        if let Some(r) = input.strip_prefix("<exact")
+            && (r.is_empty() || r.starts_with(' '))
+        {
+            edits.record(&input[..6], "<=");
+            return Ok((Provenance::StaticExact, Direction::In, r));
+        }
+    }
     for (tok, prov, dir) in [
         ("<=", Provenance::StaticExact, Direction::In),
         ("<~", Provenance::StaticHeuristic, Direction::In),
@@ -164,7 +245,26 @@ fn parse_v1_nav_arrow(
     })
 }
 
-fn parse_v1_ego_arrow(input: &str, line: usize) -> Result<(Provenance, &str), DecodeError> {
+fn parse_v1_ego_arrow<'a>(
+    input: &'a str,
+    line: usize,
+    opts: &LenientOptions,
+    edits: &mut LenientEdits,
+) -> Result<(Provenance, &'a str), DecodeError> {
+    if opts.allow_v1_provenance_aliases {
+        if let Some(r) = input.strip_prefix("<heur")
+            && (r.is_empty() || r.starts_with(' '))
+        {
+            edits.record(&input[..5], "~>");
+            return Ok((Provenance::StaticHeuristic, r));
+        }
+        if let Some(r) = input.strip_prefix("<exact")
+            && (r.is_empty() || r.starts_with(' '))
+        {
+            edits.record(&input[..6], "=>");
+            return Ok((Provenance::StaticExact, r));
+        }
+    }
     for (tok, prov) in [
         ("=>", Provenance::StaticExact),
         ("~>", Provenance::StaticHeuristic),
@@ -213,7 +313,9 @@ pub(super) fn decode_v1_frame(
     cur: &mut Cursor<'_>,
     input: &str,
     check_canonical_len: bool,
+    opts: &LenientOptions,
 ) -> Result<Frame, DecodeError> {
+    let mut edits = LenientEdits::new(input);
     let (line_no, header_line) = cur.next_line().ok_or(DecodeError::UnexpectedEof {
         context: "reading Marain-1 header",
     })?;
@@ -231,9 +333,9 @@ pub(super) fn decode_v1_frame(
             let (ln, line) = cur.next_line().unwrap();
             FrameBody::Cutover(parse_v1_cutover(line, ln)?)
         } else if first.starts_with("@ego ") {
-            FrameBody::EgoMap(parse_v1_ego_map(cur)?)
+            FrameBody::EgoMap(parse_v1_ego_map(cur, opts, &mut edits)?)
         } else if first.starts_with("@slice ") {
-            FrameBody::Slice(parse_v1_slice(cur)?)
+            FrameBody::Slice(parse_v1_slice(cur, opts, &mut edits)?)
         } else if first.starts_with("@err ") {
             let (ln, line) = cur.next_line().unwrap();
             FrameBody::Error(parse_v1_error(line, ln)?)
@@ -244,7 +346,7 @@ pub(super) fn decode_v1_frame(
             let (ln, line) = cur.next_line().unwrap();
             FrameBody::Strain(parse_v1_strain(line, ln)?)
         } else if first.starts_with("@ ") {
-            FrameBody::Navigation(parse_v1_navigation(cur)?)
+            FrameBody::Navigation(parse_v1_navigation(cur, opts, &mut edits)?)
         } else {
             let mut symbols = Vec::new();
             while let Some(next) = cur.peek_line() {
@@ -252,7 +354,7 @@ pub(super) fn decode_v1_frame(
                     break;
                 }
                 check_dec_limit("symbols", symbols.len() + 1, MAX_SYMBOLS)?;
-                symbols.push(parse_v1_symbol(cur)?);
+                symbols.push(parse_v1_symbol(cur, opts, &mut edits)?);
             }
             FrameBody::Symbols(symbols)
         }
@@ -345,13 +447,21 @@ pub(super) fn decode_v1_frame(
     }
 
     // Strict canonicality: Marain-1 decode() accepts only canonical byte-for-byte encodings.
+    // Under lenient mode, only the exact substitutions recorded in `edits` may differ.
+    let normalized_buf;
+    let expected_bytes = if edits.is_empty() {
+        input.as_bytes()
+    } else {
+        normalized_buf = edits.apply(input);
+        normalized_buf.as_bytes()
+    };
     let mut matcher = MatchSink {
-        expected: input.as_bytes(),
+        expected: expected_bytes,
         pos: 0,
         matched: true,
     };
     encode_v1_unchecked(&mut matcher, &frame);
-    if !matcher.matched || matcher.pos != input.len() {
+    if !matcher.matched || matcher.pos != expected_bytes.len() {
         return Err(DecodeError::Syntax {
             line: line_no,
             message: "non-canonical Marain-1 encoding".to_owned(),
@@ -500,7 +610,11 @@ fn parse_v1_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
     })
 }
 
-fn parse_v1_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
+fn parse_v1_symbol(
+    cur: &mut Cursor<'_>,
+    opts: &LenientOptions,
+    edits: &mut LenientEdits,
+) -> Result<SymbolRecord, DecodeError> {
     let (line_no, line) = cur.next_line().ok_or(DecodeError::UnexpectedEof {
         context: "reading Marain-1 symbol record",
     })?;
@@ -596,9 +710,17 @@ fn parse_v1_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
         rest = r;
     }
     if let Some(after_sp) = rest.strip_prefix(' ')
-        && let Some((conf, r)) = parse_v1_conf_prefix(after_sp)
+        && let Some((conf, r, alias_len)) = parse_v1_conf_prefix_opt(after_sp, opts)
         && (r.is_empty() || r.starts_with(' '))
     {
+        if let Some(len) = alias_len {
+            let repl = match conf {
+                Confidence::Heuristic => "~",
+                Confidence::Exact => "=",
+                _ => unreachable!(),
+            };
+            edits.record(&after_sp[..len], repl);
+        }
         confidence = Some(conf);
         rest = r;
     }
@@ -685,7 +807,11 @@ fn parse_v1_symbol(cur: &mut Cursor<'_>) -> Result<SymbolRecord, DecodeError> {
     })
 }
 
-fn parse_v1_navigation(cur: &mut Cursor<'_>) -> Result<NavFrame, DecodeError> {
+fn parse_v1_navigation(
+    cur: &mut Cursor<'_>,
+    opts: &LenientOptions,
+    edits: &mut LenientEdits,
+) -> Result<NavFrame, DecodeError> {
     let (line_no, line) = cur.next_line().ok_or(DecodeError::UnexpectedEof {
         context: "reading Marain-1 navigation root",
     })?;
@@ -711,7 +837,7 @@ fn parse_v1_navigation(cur: &mut Cursor<'_>) -> Result<NavFrame, DecodeError> {
             break;
         }
         check_dec_limit("nav.groups", groups.len() + 1, MAX_EDGE_GROUPS)?;
-        let group = parse_v1_edge_group(cur)?;
+        let group = parse_v1_edge_group(cur, opts, edits)?;
         if !seen_groups.insert((
             group.provenance,
             group.direction,
@@ -747,10 +873,14 @@ fn parse_v1_unit_name(input: &str, line: usize) -> Result<(EdgeUnit, &str), Deco
     })
 }
 
-fn parse_v1_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
+fn parse_v1_edge_group(
+    cur: &mut Cursor<'_>,
+    opts: &LenientOptions,
+    edits: &mut LenientEdits,
+) -> Result<EdgeGroup, DecodeError> {
     let (hdr_ln, line) = cur.next_line().unwrap();
     let rest = expect_prefix(line, "  ", hdr_ln)?;
-    let (provenance, direction, rest) = parse_v1_nav_arrow(rest, hdr_ln)?;
+    let (provenance, direction, rest) = parse_v1_nav_arrow(rest, hdr_ln, opts, edits)?;
     let rest = expect_prefix(rest, " ", hdr_ln)?;
     let (kind, rest) = decode_v1_atom_prefix(rest, hdr_ln)?;
     if is_blank_or_invisible(&kind) {
@@ -805,7 +935,7 @@ fn parse_v1_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
             });
         }
         check_dec_limit("group.entries", entries.len() + 1, MAX_EDGES_PER_GROUP)?;
-        let edge = parse_v1_leaf(&leaf_line[4..], ln)?;
+        let edge = parse_v1_leaf(&leaf_line[4..], ln, opts, edits)?;
         if !seen_targets.insert(edge.target.clone()) {
             return Err(DecodeError::InconsistentTruncation {
                 line: ln,
@@ -865,7 +995,12 @@ fn parse_v1_edge_group(cur: &mut Cursor<'_>) -> Result<EdgeGroup, DecodeError> {
     })
 }
 
-fn parse_v1_leaf(input: &str, line: usize) -> Result<NavEdge, DecodeError> {
+fn parse_v1_leaf(
+    input: &str,
+    line: usize,
+    opts: &LenientOptions,
+    edits: &mut LenientEdits,
+) -> Result<NavEdge, DecodeError> {
     let (target, mut rest) = decode_atom_prefix_excluding_lead(input, line, LEAD_V1_BASE)?;
     if is_blank_or_invisible(&target) {
         return Err(DecodeError::Syntax {
@@ -879,7 +1014,9 @@ fn parse_v1_leaf(input: &str, line: usize) -> Result<NavEdge, DecodeError> {
 
     if let Some(after_x) = rest.strip_prefix(" x") {
         let (c, r) = parse_u32_prefix(after_x, "multiplicity", line)?;
-        if c < 2 {
+        if c == 1 && opts.allow_v1_redundant_x1 {
+            edits.record(&rest[..rest.len() - r.len()], "");
+        } else if c < 2 {
             return Err(DecodeError::Syntax {
                 line,
                 message: format!("explicit multiplicity x{c} must be >= 2"),
@@ -1230,7 +1367,11 @@ fn parse_v1_ego_ref<'a>(
     }
 }
 
-fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
+fn parse_v1_ego_map(
+    cur: &mut Cursor<'_>,
+    opts: &LenientOptions,
+    edits: &mut LenientEdits,
+) -> Result<EgoMap, DecodeError> {
     let (hdr_ln, line) = cur.next_line().ok_or(DecodeError::UnexpectedEof {
         context: "reading Marain-1 @ego",
     })?;
@@ -1287,6 +1428,12 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
             || after_ring.starts_with(" ~> ")
             || after_ring.starts_with(" +> ")
             || after_ring.starts_with(" *> ")
+            || (opts.allow_v1_provenance_aliases
+                && (after_ring.starts_with(" <heur ") || after_ring.starts_with(" <exact "))
+                && body[..digits_len]
+                    .parse::<usize>()
+                    .ok()
+                    .is_some_and(|r| r != nodes.len() + 1))
         {
             break;
         }
@@ -1395,7 +1542,7 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
         let (from, r) = parse_v1_ego_ref(r, ln, &node_rings, true)?;
         require_decoded_pin("ego.edge.from", &from, ln)?;
         let r = expect_prefix(r, " ", ln)?;
-        let (provenance, r) = parse_v1_ego_arrow(r, ln)?;
+        let (provenance, r) = parse_v1_ego_arrow(r, ln, opts, edits)?;
         let r = expect_prefix(r, " ", ln)?;
         let (to, r) = parse_v1_ego_ref(r, ln, &node_rings, false)?;
         require_decoded_pin("ego.edge.to", &to, ln)?;
@@ -1526,7 +1673,11 @@ fn parse_v1_ego_map(cur: &mut Cursor<'_>) -> Result<EgoMap, DecodeError> {
     })
 }
 
-fn parse_v1_slice(cur: &mut Cursor<'_>) -> Result<FederatedSlice, DecodeError> {
+fn parse_v1_slice(
+    cur: &mut Cursor<'_>,
+    opts: &LenientOptions,
+    edits: &mut LenientEdits,
+) -> Result<FederatedSlice, DecodeError> {
     let (hdr_ln, line) = cur.next_line().ok_or(DecodeError::UnexpectedEof {
         context: "reading Marain-1 @slice",
     })?;
@@ -1546,9 +1697,16 @@ fn parse_v1_slice(cur: &mut Cursor<'_>) -> Result<FederatedSlice, DecodeError> {
         rest = r;
     }
     if let Some(after_sp) = rest.strip_prefix(' ')
-        && let Some((c, r)) = parse_v1_conf_prefix(after_sp)
+        && let Some((c, r, alias_len)) = parse_v1_conf_prefix_opt(after_sp, opts)
         && (r.is_empty() || r.starts_with(' '))
     {
+        if let Some(len) = alias_len {
+            match c {
+                Confidence::Heuristic => edits.record(&after_sp[..len], "~"),
+                Confidence::Exact => edits.record(&rest[..1 + len], ""),
+                _ => unreachable!(),
+            }
+        }
         confidence = c;
         rest = r;
     }
@@ -1591,9 +1749,16 @@ fn parse_v1_slice(cur: &mut Cursor<'_>) -> Result<FederatedSlice, DecodeError> {
         let mut entry_conf = Confidence::Exact;
         let mut role = None;
         if let Some(after_sp) = r.strip_prefix(' ')
-            && let Some((c, next_r)) = parse_v1_conf_prefix(after_sp)
+            && let Some((c, next_r, alias_len)) = parse_v1_conf_prefix_opt(after_sp, opts)
             && (next_r.is_empty() || next_r.starts_with(' '))
         {
+            if let Some(len) = alias_len {
+                match c {
+                    Confidence::Heuristic => edits.record(&after_sp[..len], "~"),
+                    Confidence::Exact => edits.record(&r[..1 + len], ""),
+                    _ => unreachable!(),
+                }
+            }
             entry_conf = c;
             r = next_r;
         }
