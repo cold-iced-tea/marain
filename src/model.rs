@@ -18,6 +18,23 @@ pub const DEFAULT_VERSION: &str = MARAIN1_VERSION;
 /// frames must keep decoding exactly as they did before the default changed.
 pub const HEADERLESS_UID_VERSION: &str = "0.3";
 
+/// Header versions the legacy `@ok/<ver>` decoder accepts. Any other `0.x` (for example
+/// `@ok/0.9`) fails closed with `DecodeError::UnsupportedVersion`.
+pub(crate) const LEGACY_VERSIONS: &[&str] = &["0.1", "0.2", "0.2.1", V03_VERSION];
+
+/// Returns true iff `version` is a known legacy (`@ok/<ver>`) header version.
+#[inline]
+pub(crate) fn is_legacy_version(version: &str) -> bool {
+    LEGACY_VERSIONS.contains(&version)
+}
+
+/// Returns true iff `version` is a header version this crate can encode and decode:
+/// a known legacy version or Marain-1 (`"1.0"`).
+#[inline]
+pub(crate) fn is_supported_version(version: &str) -> bool {
+    version == MARAIN1_VERSION || is_legacy_version(version)
+}
+
 /// Returns true iff `version` selects the Marain-1 (A6) surface notation (`"1.0"`).
 #[inline]
 pub(crate) fn is_marain1_version(version: Option<&str>) -> bool {

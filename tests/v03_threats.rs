@@ -3056,7 +3056,9 @@ fn r13_bb_r10_0002_empty_pins_and_v021_nav_whitespace_prefix_bijection() {
 #[test]
 fn r14_encode_uid_preserves_non_03_header_versions_and_clamps_truncated_units() {
     // 1. marain-wave3-r14-0001: encode_uid must only omit the header when version == Some("0.3").
-    for ver in [None, Some("0.1"), Some("0.2.1"), Some("0.3"), Some("0.4")] {
+    // Unknown 0.x versions (e.g. 0.4) now fail closed on encode (Bandit Bob L3); see
+    // `unknown_legacy_versions_fail_closed` in tests/default_version.rs.
+    for ver in [None, Some("0.1"), Some("0.2"), Some("0.2.1"), Some("0.3")] {
         let mut h = Header::v03("default");
         h.quarantined = None;
         h.loop_signal = marain::LoopSignal::new("ok", 0);
@@ -3141,7 +3143,7 @@ fn r15_bb_r11_0001_is_v03_explicit_only_for_03_navigation_and_uid() {
         (None, false),
         (Some("0.2.1"), false),
         (Some("0.1"), false),
-        (Some("0.9"), false),
+        (Some("0.2"), false),
     ] {
         let mut h = Header::v03("default");
         h.quarantined = None;

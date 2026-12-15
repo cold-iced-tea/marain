@@ -81,7 +81,8 @@ alias layer:
 |---|---|---|
 | `@1.0 ` | **Marain-1 (A6)** | Only `@1.0` selects the A6 decoder; future minor versions must be listed explicitly. |
 | `@<major>.<minor>[.<patch>]` (any other `major >= 1`, e.g. `@2.0`, `@1.7`) | **Rejected (`UnsupportedVersion`)** | Fails closed with `DecodeError::UnsupportedVersion` and never reaches the A6 decoder. |
-| `@ok ` or `@ok/<ver> ` | **Legacy v0.1 / v0.2.1 / v0.3** | Existing v0.1–v0.3 decoder. `@ok/0.3` remains valid under `decode_orth`; v0.1/v0.2.1 are rejected by `decode_orth`. |
+| `@ok ` or `@ok/<ver> ` with `<ver>` in `0.1`, `0.2`, `0.2.1`, `0.3` | **Legacy v0.1 / v0.2 / v0.2.1 / v0.3** | Existing v0.1–v0.3 decoder. `@ok/0.3` remains valid under `decode_orth`; v0.1/v0.2/v0.2.1 are rejected by `decode_orth`. |
+| `@ok/<ver> ` with any other `<ver>` (e.g. `@ok/0.9`, `@ok/0.4`, `@ok/1.0`) | **Rejected (`UnsupportedVersion`)** | Only the versions listed above are known. The binary decoder applies the same list (plus `1.0`), and the encoders refuse any other `header.version`. |
 | Headerless UID body/marker (`encode_uid` only) | **Explicit-framing UID** | Allowed by `decode()` when `allow_default_header` is enabled; rejected by `decode_orth()`. |
 
 **No alias layer**:

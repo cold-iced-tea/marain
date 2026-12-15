@@ -388,3 +388,62 @@ fn print_fixtures() {
         );
     }
 }
+
+/// Bandit Bob Stage 3 L3: `@ok/<ver>` used to accept any `0.x` minor (`@ok/0.9 ...` decoded as
+/// version 0.9). Only the known legacy versions decode; every other version fails closed with
+/// `UnsupportedVersion` on the text and binary decoders and is refused by the encoders.
+#[test]
+fn unknown_legacy_versions_fail_closed() {
+    let tail = " task=t1 updated=0 inv=[] quarantined=0 loop=ok(1)";
+    for ver in ["0.1", "0.2", "0.2.1", "0.3"] {
+        let wire = format!("@ok/{ver}{tail}");
+        let frame = decode(&wire).unwrap_or_else(|e| panic!("@ok/{ver} must decode: {e}"));
+        assert_eq!(frame.header.version.as_deref(), Some(ver));
+    }
+    for ver in [
+        "0.9", "0.0", "0.4", "0.2.2", "0.3.1", "0.10", "1.0", "1.7", "2.0",
+    ] {
+        let wire = format!("@ok/{ver}{tail}");
+        match decode(&wire) {
+            Err(marain::DecodeError::UnsupportedVersion { version, .. }) => {
+                assert_eq!(version, ver);
+            }
+            other => panic!("@ok/{ver} must be UnsupportedVersion, got {other:?}"),
+        }
+    }
+
+    // Encoders refuse unknown versions instead of emitting frames the decoder rejects.
+    for ver in ["0.9", "0.4", "2.0"] {
+        let mut header = Header::v03("t1");
+        header.version = Some(ver.to_owned());
+        let frame = Frame {
+            header,
+            body: FrameBody::Empty,
+            markers: vec![],
+        };
+        assert!(try_encode(&frame).is_err(), "try_encode must refuse {ver}");
+        assert!(encode_uid(&frame).is_err(), "encode_uid must refuse {ver}");
+        assert!(
+            marain::encode_binary(&frame).is_err(),
+            "encode_binary must refuse {ver}"
+        );
+    }
+
+    // Binary decoder: patch a valid `0.3` header to `0.9` (same length).
+    let bin = marain::encode_binary(&Frame {
+        header: Header::v03("t1"),
+        body: FrameBody::Empty,
+        markers: vec![],
+    })
+    .unwrap();
+    let pos = bin
+        .windows(3)
+        .position(|w| w == b"0.3")
+        .expect("binary header carries the version string");
+    let mut patched = bin.clone();
+    patched[pos + 2] = b'9';
+    match marain::decode_binary(&patched) {
+        Err(marain::DecodeError::UnsupportedVersion { version, .. }) => assert_eq!(version, "0.9"),
+        other => panic!("binary 0.9 must be UnsupportedVersion, got {other:?}"),
+    }
+}

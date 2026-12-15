@@ -31,6 +31,13 @@ pub(crate) fn validate_frame(frame: &Frame) -> Result<(), EncodeError> {
                 ),
             });
         }
+        if !crate::model::is_supported_version(v) {
+            return Err(EncodeError::OrthViolation {
+                reason: format!(
+                    "unsupported header.version `{v}` (expected 0.1, 0.2, 0.2.1, 0.3 or 1.0)"
+                ),
+            });
+        }
     }
     require_nonempty_pin("header.task", &frame.header.task)?;
     if !is_valid_loop_action(&frame.header.loop_signal.action) {

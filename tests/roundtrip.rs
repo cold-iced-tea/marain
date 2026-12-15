@@ -145,7 +145,9 @@ impl Rng {
             1 => Some("0.2.1".to_owned()),
             2 => None,
             3 => Some("1.0".to_owned()),
-            _ => Some(format!("0.{}", self.range(10))),
+            // Any other `0.x` is rejected with UnsupportedVersion (Bandit Bob L3), so the
+            // remaining arm draws only from the other known legacy versions.
+            _ => Some(["0.1", "0.2", "0.2.1", "0.3"][self.range(4)].to_owned()),
         };
         let inv_len = self.range(4);
         let mut inv = Vec::with_capacity(inv_len);

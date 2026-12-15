@@ -633,7 +633,7 @@ fn parse_header(line: &str, line_no: usize) -> Result<Header, DecodeError> {
                 ),
             });
         }
-        if !v.starts_with("0.") {
+        if !crate::model::is_legacy_version(&v) {
             return Err(DecodeError::UnsupportedVersion {
                 line: line_no,
                 version: v,

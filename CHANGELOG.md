@@ -25,6 +25,15 @@
   store digests, such as Leyline's writ and tremor stores, can now compare
   decoded values across versions.
 
+- **Unknown `@ok/<ver>` versions fail closed.** `@ok/` used to accept any `0.x`
+  minor (`@ok/0.9 ...` decoded as version `0.9`). The text decoder now accepts
+  only `0.1`, `0.2`, `0.2.1` and `0.3` after `@ok/`, and returns
+  `UnsupportedVersion` for anything else. The binary decoder uses the same list
+  plus `1.0`, and `try_encode`, `encode_uid` and `encode_binary` refuse any other
+  `header.version`, so no encoder emits a frame the decoder rejects. No frozen
+  corpus, stored frame or `LEGACY_FRAMES` entry uses another version. The seeded
+  round-trip generator now draws its legacy versions from the known list.
+
 ### Added
 
 - `Header::v03`, `V03_VERSION`, `DEFAULT_VERSION` and `HEADERLESS_UID_VERSION`.
