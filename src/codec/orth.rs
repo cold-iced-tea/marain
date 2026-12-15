@@ -16,7 +16,30 @@ use super::encode::{
     encode_aspect, encode_aspect_to, encode_foil, encode_strain, encode_tremor, encode_unchecked,
     try_encode,
 };
+use super::v1_decode::{parse_v1_aspect, parse_v1_foil, parse_v1_strain, parse_v1_tremor};
+use super::v1_encode::{encode_v1_aspect_to, encode_v1_foil, encode_v1_strain, encode_v1_tremor};
 use super::validate::{validate_aspect, validate_foil, validate_strain, validate_tremor};
+
+/// Decode a standalone line in the v0.3 form, falling back to the Marain-1 form.
+///
+/// The v0.3 parse runs first and its result (or error) is returned unchanged whenever the line is
+/// not a canonical Marain-1 line, so every line accepted before Marain-1 decodes exactly as it
+/// did. A Marain-1 line is accepted only if it validates and re-encodes byte-for-byte.
+fn decode_line_v03_or_v1<T>(
+    line: &str,
+    v03: impl FnOnce(&str, usize) -> Result<T, DecodeError>,
+    v1: impl FnOnce(&str, usize) -> Result<T, DecodeError>,
+    canonical_v1: impl FnOnce(&T) -> Result<String, EncodeError>,
+) -> Result<T, DecodeError> {
+    let v03_err = match v03(line, 1) {
+        Ok(value) => return Ok(value),
+        Err(e) => e,
+    };
+    match v1(line, 1) {
+        Ok(value) if canonical_v1(&value).is_ok_and(|enc| enc == line) => Ok(value),
+        _ => Err(v03_err),
+    }
+}
 
 fn is_orth_version(version: Option<&str>) -> bool {
     matches!(
@@ -335,7 +358,7 @@ pub(super) fn contains_raw_line_break(s: &str) -> bool {
     s.contains('\n') || s.contains('\r') || s.contains('\u{2028}') || s.contains('\u{2029}')
 }
 
-/// Decode a standalone compact `@aspect` wire line into an [`AspectDigest`].
+/// Decode a standalone compact `@aspect` wire line (v0.3 or canonical Marain-1 form) into an [`AspectDigest`].
 pub fn decode_aspect_line(line: &str) -> Result<AspectDigest, DecodeError> {
     check_dec_limit("aspect.bytes", line.len(), MAX_ASPECT_COMPACT_BYTES)?;
     if contains_raw_line_break(line) {
@@ -344,7 +367,12 @@ pub fn decode_aspect_line(line: &str) -> Result<AspectDigest, DecodeError> {
             message: "unescaped line separator in @aspect line".to_owned(),
         });
     }
-    parse_aspect(line, 1)
+    decode_line_v03_or_v1(line, parse_aspect, parse_v1_aspect, |a| {
+        validate_aspect(a)?;
+        let mut out = String::new();
+        encode_v1_aspect_to(&mut out, a);
+        Ok(out)
+    })
 }
 
 /// Validate and encode a standalone `@tremor` wire line.
@@ -355,7 +383,7 @@ pub fn encode_tremor_line(tremor: &Tremor) -> Result<String, EncodeError> {
     Ok(out)
 }
 
-/// Decode a standalone `@tremor` wire line into a [`Tremor`].
+/// Decode a standalone `@tremor` wire line (v0.3 or canonical Marain-1 form) into a [`Tremor`].
 pub fn decode_tremor_line(line: &str) -> Result<Tremor, DecodeError> {
     check_dec_limit("tremor.bytes", line.len(), MAX_MARKER_LINE_BYTES)?;
     if contains_raw_line_break(line) {
@@ -364,7 +392,12 @@ pub fn decode_tremor_line(line: &str) -> Result<Tremor, DecodeError> {
             message: "unescaped line separator in @tremor line".to_owned(),
         });
     }
-    parse_tremor(line, 1)
+    decode_line_v03_or_v1(line, parse_tremor, parse_v1_tremor, |t| {
+        validate_tremor(t)?;
+        let mut out = String::new();
+        encode_v1_tremor(&mut out, t);
+        Ok(out)
+    })
 }
 
 /// Validate and encode a standalone `@strain` wire line.
@@ -375,7 +408,7 @@ pub fn encode_strain_line(strain: &Strain) -> Result<String, EncodeError> {
     Ok(out)
 }
 
-/// Decode a standalone `@strain` wire line into a [`Strain`].
+/// Decode a standalone `@strain` wire line (v0.3 or canonical Marain-1 form) into a [`Strain`].
 pub fn decode_strain_line(line: &str) -> Result<Strain, DecodeError> {
     check_dec_limit("strain.bytes", line.len(), MAX_MARKER_LINE_BYTES)?;
     if contains_raw_line_break(line) {
@@ -384,7 +417,12 @@ pub fn decode_strain_line(line: &str) -> Result<Strain, DecodeError> {
             message: "unescaped line separator in @strain line".to_owned(),
         });
     }
-    parse_strain(line, 1)
+    decode_line_v03_or_v1(line, parse_strain, parse_v1_strain, |st| {
+        validate_strain(st)?;
+        let mut out = String::new();
+        encode_v1_strain(&mut out, st);
+        Ok(out)
+    })
 }
 
 /// Validate and encode a standalone `@foil` wire line (mandatory `sim=true`).
@@ -395,7 +433,7 @@ pub fn encode_foil_line(foil: &Foil) -> Result<String, EncodeError> {
     Ok(out)
 }
 
-/// Decode a standalone `@foil` wire line into a [`Foil`], rejecting missing/false/duplicate `sim=`.
+/// Decode a standalone `@foil` wire line (v0.3 or canonical Marain-1 form) into a [`Foil`], rejecting missing/false/duplicate `sim=`.
 pub fn decode_foil_line(line: &str) -> Result<Foil, DecodeError> {
     check_dec_limit("foil.bytes", line.len(), MAX_MARKER_LINE_BYTES)?;
     if contains_raw_line_break(line) {
@@ -404,5 +442,10 @@ pub fn decode_foil_line(line: &str) -> Result<Foil, DecodeError> {
             message: "unescaped line separator in @foil line".to_owned(),
         });
     }
-    parse_foil(line, 1)
+    decode_line_v03_or_v1(line, parse_foil, parse_v1_foil, |f| {
+        validate_foil(f)?;
+        let mut out = String::new();
+        encode_v1_foil(&mut out, f);
+        Ok(out)
+    })
 }

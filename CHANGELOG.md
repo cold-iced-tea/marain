@@ -16,6 +16,15 @@
 - `encode_uid` emits a Marain-1 frame in full, because Marain-1 has no
   headerless form. v0.3 frames keep their headerless UID form.
 
+- The standalone line decoders (`decode_aspect_line`, `decode_tremor_line`,
+  `decode_strain_line`, `decode_foil_line`) now also accept the canonical
+  Marain-1 line form. SPEC.md already said they did, but the code accepted only
+  the v0.3 form. The v0.3 parse runs first, so every line accepted before
+  decodes exactly as it did, with the same errors for rejected input. A
+  Marain-1 line is accepted only if it re-encodes byte-for-byte. Consumers that
+  store digests, such as Leyline's writ and tremor stores, can now compare
+  decoded values across versions.
+
 ### Added
 
 - `Header::v03`, `V03_VERSION`, `DEFAULT_VERSION` and `HEADERLESS_UID_VERSION`.

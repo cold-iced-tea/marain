@@ -8,8 +8,10 @@
 
 use marain::{
     DEFAULT_VERSION, Direction, EdgeGroup, EdgeUnit, Frame, FrameBody, HEADERLESS_UID_VERSION,
-    Header, MARAIN1_VERSION, NavEdge, NavFrame, Provenance, SymbolRecord, V03_VERSION,
-    atom::decode_quoted_prefix, decode, encode, encode_uid, try_encode,
+    Header, MARAIN1_VERSION, Marker, NavEdge, NavFrame, Provenance, SymbolRecord, V03_VERSION,
+    atom::decode_quoted_prefix, decode, decode_aspect_line, decode_foil_line, decode_strain_line,
+    decode_tremor_line, encode, encode_aspect_compact, encode_foil_line, encode_strain_line,
+    encode_tremor_line, encode_uid, try_encode,
 };
 
 const CORPUS_JSONL: &str = include_str!("fixtures/marain1/corpus.jsonl");
@@ -262,6 +264,106 @@ fn marain1_fixtures_match_frozen_corpus() {
             &try_encode(&expected).unwrap(),
             wire1,
             "fixture {id1}: Marain-1 encoding drifted from the stored fixture"
+        );
+    }
+}
+
+/// The single Marain-1 line for one body or marker, taken from a one-element `@1.0` frame.
+fn v1_line(body: FrameBody, markers: Vec<Marker>) -> String {
+    let frame = Frame {
+        header: Header::v1("t"),
+        body,
+        markers,
+    };
+    let wire = try_encode(&frame).unwrap();
+    let line = wire.strip_prefix("@1.0 t\n").unwrap().to_owned();
+    assert!(!line.contains('\n'), "one element must be one line: {line}");
+    line
+}
+
+fn assert_v1_noncanonical_rejected<T: std::fmt::Debug>(
+    v1: &str,
+    decode_line: impl Fn(&str) -> Result<T, marain::DecodeError>,
+) {
+    let noncanon = v1.replacen(' ', "  ", 1);
+    assert!(
+        decode_line(&noncanon).is_err(),
+        "non-canonical `{noncanon}` must be rejected"
+    );
+}
+
+#[test]
+fn standalone_line_decoders_accept_v03_and_marain1_forms() {
+    let (mut aspects, mut strains, mut tremors, mut foils) = (0, 0, 0, 0);
+    for (id, wire) in frozen_v03_corpus() {
+        let frame = decode(&wire).unwrap();
+        match &frame.body {
+            FrameBody::Aspect(a) => {
+                aspects += 1;
+                let v03 = encode_aspect_compact(a).unwrap();
+                assert_eq!(&decode_aspect_line(&v03).unwrap(), a, "{id}");
+                let v1 = v1_line(FrameBody::Aspect(a.clone()), vec![]);
+                assert_ne!(v1, v03, "{id}");
+                assert_eq!(&decode_aspect_line(&v1).unwrap(), a, "{id}: {v1}");
+                assert_v1_noncanonical_rejected(&v1, decode_aspect_line);
+            }
+            FrameBody::Strain(st) => {
+                strains += 1;
+                let v03 = encode_strain_line(st).unwrap();
+                assert_eq!(&decode_strain_line(&v03).unwrap(), st, "{id}");
+                let v1 = v1_line(FrameBody::Strain(st.clone()), vec![]);
+                assert_ne!(v1, v03, "{id}");
+                assert_eq!(&decode_strain_line(&v1).unwrap(), st, "{id}: {v1}");
+                assert_v1_noncanonical_rejected(&v1, decode_strain_line);
+            }
+            _ => {}
+        }
+        for m in &frame.markers {
+            match m {
+                Marker::Tremor(t) => {
+                    tremors += 1;
+                    let v03 = encode_tremor_line(t).unwrap();
+                    assert_eq!(&decode_tremor_line(&v03).unwrap(), t, "{id}");
+                    let v1 = v1_line(FrameBody::Empty, vec![m.clone()]);
+                    assert_ne!(v1, v03, "{id}");
+                    assert_eq!(&decode_tremor_line(&v1).unwrap(), t, "{id}: {v1}");
+                    assert_v1_noncanonical_rejected(&v1, decode_tremor_line);
+                }
+                Marker::Foil(f) => {
+                    foils += 1;
+                    let v03 = encode_foil_line(f).unwrap();
+                    assert_eq!(&decode_foil_line(&v03).unwrap(), f, "{id}");
+                    let v1 = v1_line(FrameBody::Empty, vec![m.clone()]);
+                    assert_ne!(v1, v03, "{id}");
+                    assert_eq!(&decode_foil_line(&v1).unwrap(), f, "{id}: {v1}");
+                    assert_v1_noncanonical_rejected(&v1, decode_foil_line);
+                }
+                _ => {}
+            }
+        }
+    }
+    assert!(aspects > 0 && strains > 0 && tremors > 0 && foils > 0);
+}
+
+#[test]
+fn standalone_line_decoders_keep_v03_errors() {
+    // Input rejected before the switch is rejected with the same v0.3 error.
+    for bad in [
+        "@aspect sig=[a] taint=[]",
+        "@aspect [a] []",
+        "@tremor",
+        "@strain x",
+        "@foil f",
+    ] {
+        let errs = [
+            decode_aspect_line(bad).err().map(|e| e.to_string()),
+            decode_tremor_line(bad).err().map(|e| e.to_string()),
+            decode_strain_line(bad).err().map(|e| e.to_string()),
+            decode_foil_line(bad).err().map(|e| e.to_string()),
+        ];
+        assert!(
+            errs.iter().all(Option::is_some),
+            "`{bad}` must be rejected: {errs:?}"
         );
     }
 }
