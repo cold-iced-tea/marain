@@ -324,6 +324,24 @@ pub fn encode_aspect_compact(aspect: &AspectDigest) -> Result<String, EncodeErro
     Ok(out)
 }
 
+/// Validate and encode a standalone compact `@aspect` line in the canonical Marain-1 form
+/// (`@aspect [sigils] [taint] [motifs][ trunc]`). The Marain-1 form is never longer than the
+/// v0.3 form, so any digest that fits [`MAX_ASPECT_COMPACT_BYTES`] in v0.3 fits here too.
+/// [`decode_aspect_line`] decodes both forms to the same [`AspectDigest`].
+pub fn encode_aspect_compact_v1(aspect: &AspectDigest) -> Result<String, EncodeError> {
+    validate_aspect(aspect)?;
+    let mut out = String::new();
+    encode_v1_aspect_to(&mut out, aspect);
+    if out.len() > MAX_ASPECT_COMPACT_BYTES {
+        return Err(EncodeError::LimitExceeded {
+            field: "aspect.bytes",
+            actual: out.len(),
+            max: MAX_ASPECT_COMPACT_BYTES,
+        });
+    }
+    Ok(out)
+}
+
 /// Format a finite float canonically (fixed 2..4 decimals in `[1e-4, 1e15)` when exact,
 /// scientific notation for extreme magnitudes so every finite `f64` encodes in `<= 24` bytes).
 pub fn format_canonical_float(v: f64) -> String {

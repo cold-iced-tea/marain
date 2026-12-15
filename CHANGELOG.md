@@ -28,6 +28,9 @@
 ### Added
 
 - `Header::v03`, `V03_VERSION`, `DEFAULT_VERSION` and `HEADERLESS_UID_VERSION`.
+- `encode_aspect_compact_v1`: the standalone compact `@aspect` line in the canonical
+  Marain-1 form (`@aspect [..] [..] [..]`), never longer than the v0.3 form.
+  `encode_aspect_compact` keeps emitting the v0.3 line.
 - `tests/fixtures/marain1/corpus_v1.jsonl`: `@1.0` fixtures beside the frozen
   v0.3 corpus (135 frames, one per frozen frame).
 - `tests/default_version.rs`: default and explicit-v0.3 encode checks, frozen

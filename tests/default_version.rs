@@ -10,8 +10,8 @@ use marain::{
     DEFAULT_VERSION, Direction, EdgeGroup, EdgeUnit, Frame, FrameBody, HEADERLESS_UID_VERSION,
     Header, MARAIN1_VERSION, Marker, NavEdge, NavFrame, Provenance, SymbolRecord, V03_VERSION,
     atom::decode_quoted_prefix, decode, decode_aspect_line, decode_foil_line, decode_strain_line,
-    decode_tremor_line, encode, encode_aspect_compact, encode_foil_line, encode_strain_line,
-    encode_tremor_line, encode_uid, try_encode,
+    decode_tremor_line, encode, encode_aspect_compact, encode_aspect_compact_v1, encode_foil_line,
+    encode_strain_line, encode_tremor_line, encode_uid, try_encode,
 };
 
 const CORPUS_JSONL: &str = include_str!("fixtures/marain1/corpus.jsonl");
@@ -304,6 +304,11 @@ fn standalone_line_decoders_accept_v03_and_marain1_forms() {
                 assert_eq!(&decode_aspect_line(&v03).unwrap(), a, "{id}");
                 let v1 = v1_line(FrameBody::Aspect(a.clone()), vec![]);
                 assert_ne!(v1, v03, "{id}");
+                assert_eq!(encode_aspect_compact_v1(a).unwrap(), v1, "{id}");
+                assert!(
+                    v1.len() <= v03.len(),
+                    "{id}: Marain-1 line must not be longer"
+                );
                 assert_eq!(&decode_aspect_line(&v1).unwrap(), a, "{id}: {v1}");
                 assert_v1_noncanonical_rejected(&v1, decode_aspect_line);
             }

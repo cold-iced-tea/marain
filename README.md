@@ -104,7 +104,8 @@ builds a header with `version = Some(DEFAULT_VERSION)` (`"1.0"`), so
 - **`encode_uid`** keeps its headerless form for v0.3 frames. A Marain-1 frame
   has no headerless form, so `encode_uid` emits it in full.
 - **Standalone line encoders** (`encode_aspect_compact`, `encode_foil_line`,
-  `encode_strain_line`, `encode_tremor_line`) still emit the v0.3 line form. The
+  `encode_strain_line`, `encode_tremor_line`) still emit the v0.3 line form;
+  `encode_aspect_compact_v1` emits the compact `@aspect` line in Marain-1 form. The
   matching line decoders accept both the v0.3 and the canonical Marain-1 line
   forms. The v0.3 parse runs first, so lines accepted before decode unchanged.
 - **Rollback**: point `DEFAULT_VERSION` back at `V03_VERSION`. No data step is
