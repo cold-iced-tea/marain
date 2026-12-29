@@ -96,10 +96,10 @@ binary syntax:
   (`EndorsementProof`), failing closed with `E_INTEGRITY_VIOLATION`.
 - **Decision-theoretic calibration** ([src/calibration.rs](../src/calibration.rs)):
   `ThresholdBrierRule` (strictly proper scoring of `wager` with a zero-forfeit
-  abstention floor), `EValueMonitor` (an anytime-valid test-wealth martingale
-  under the null `E[x_t | F_{t-1}] <= mu0` plus an e-CUSUM change-point detector
-  whose null guarantee is average run length `>= 1/alpha`, not a level-`alpha`
-  test, projecting to a wire-valid `@strain`), `ConformalRiskGate` (bounding
+  abstention floor), `EValueMonitor` (an anytime-valid nonnegative
+  supermartingale under the null `E[x_t | F_{t-1}] <= mu0` plus an e-CUSUM
+  change-point detector whose null guarantee is average run length `>= 1/alpha`,
+  not a level-`alpha` test, projecting to a wire-valid `@strain`), `ConformalRiskGate` (bounding
   expected loss `<= alpha` in finite samples assuming exchangeable calibration
   and test cases, bounded loss in `[0, B]`, and zero loss on escalation), and
   `split_conformal_quantile` (`>= 1 - alpha` coverage assuming exchangeability

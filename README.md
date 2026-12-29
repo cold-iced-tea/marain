@@ -48,11 +48,10 @@ binary IPC format (`src/binary/mod.rs`), opt-in `@ok/0.3` emission, and backward
 decoding for `0.1`, `0.2`, `0.2.1`, and `0.3` frames.
 
 In Cybernetics Lab tests, wrapping code-review diffs in a two-line `@ok/0.3`
-prompt header (while still asking for a JSON verdict) did not beat a
-plain-English prompt on a small local model (`qwen2.5-coder:7b`): 128 of 240
-exact verdicts against 135 of 240, a null difference (`p = 0.1435` across 159
-input clusters;
-[exp56r_deleaked.json](https://github.com/cold-iced-tea/cybernetics-lab/blob/master/benchmarks/results/exp56r_deleaked.json)).
+prompt header (still asking for a JSON verdict) did not beat plain English on a
+small model (`qwen2.5-coder:7b`): 128 of 240 exact verdicts versus 135 of 240
+(see [exp56r_deleaked.json](https://github.com/cold-iced-tea/cybernetics-lab/blob/master/benchmarks/results/exp56r_deleaked.json)
+for the statistics).
 When the same model had to write experimental `@ok/0.3`-header text variants
 without grammar constraints, it made parse errors on nearly every turn — only 2
 of 192 lexical-arrow outputs and 6 of 192 A6-arrow outputs parsed

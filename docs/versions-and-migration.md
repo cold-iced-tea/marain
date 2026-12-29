@@ -110,9 +110,9 @@ Wire output:
 
 ## Asymmetric I/O (Lenient LLM-Writer Ingest)
 
-Deterministic Rust emission (`encode` / `try_encode`) remains strictly
-canonical. On decode, `decode` enforces exact canonicality on Marain-1 (`@1.0`)
-frames while remaining lenient on legacy `@ok[/...]` frames (for example,
+For valid frames, deterministic Rust emission (`try_encode`, or `encode`
+without validation) produces canonical wire output. On decode, `decode`
+enforces exact canonicality on Marain-1 (`@1.0`) frames while remaining lenient on legacy `@ok[/...]` frames (for example,
 normalizing `act=?` to `PETITION`, which re-encodes as `act=PETITION`);
 `decode_orth` enforces byte-for-byte canonicality across both `@1.0` and
 `@ok/0.3` and rejects aliases such as `act=?` as well as legacy
