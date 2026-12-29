@@ -46,6 +46,21 @@ format by default (`DEFAULT_VERSION` in `src/model.rs`), alongside the `MRN3`
 binary IPC format (`src/binary/mod.rs`), opt-in `@ok/0.3` emission, and backward
 decoding for `0.1`, `0.2`, `0.2.1`, and `0.3` frames.
 
+In Cybernetics Lab tests using `@ok/0.3` framing, Marain did not beat plain
+English when a small AI model (`qwen2.5-coder:7b`) reviewed code: 128 of 240
+exact verdicts against 135 of 240 for plain English
+([exp56r_deleaked.json](https://github.com/cold-iced-tea/cybernetics-lab/blob/master/benchmarks/results/exp56r_deleaked.json)).
+When the same model had to write experimental `@ok/0.3`-header text variants
+without grammar constraints, it made parse errors on nearly every turn — only 2
+of 192 lexical-arrow outputs and 6 of 192 A6-arrow outputs parsed
+([exp73_stage1_telephone_retraction.json](https://github.com/cold-iced-tea/cybernetics-lab/blob/master/benchmarks/results/exp73_stage1_telephone_retraction.json)).
+What this repository does show Marain working well for is the software side:
+deterministic, reversible text and `MRN3` binary round-trips with hard size
+caps ([src/limits.rs](src/limits.rs)), explicit separation of verified evidence
+from hearsay and unsearched gaps, and a machine-readable grammar
+([grammar/marain-1.gbnf](grammar/marain-1.gbnf)) plus opt-in `parse_llm`
+cleanup when models write text.
+
 ## Install
 
 Requires Rust `1.88` or newer (edition `2024`, zero runtime dependencies; see
