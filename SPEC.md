@@ -153,7 +153,7 @@ alias layer:
 | `EdgeGroup` (uncapped) | `total_peers == entries.len()` and `total_units == sum(e.count)`. Emits `  <arrow> <kind>` (omitting default unit `sites`; emitting ` hits` or ` cocommits` if non-default). An empty uncapped group (`0` entries) has no leaf lines. |
 | `EdgeGroup` (capped) | `total_peers > entries.len()`. Always emits `  <arrow> <kind> total=<total_peers> <unit>=<total_units>` (explicit unit even when `sites`). On decode, `displayed_peers = entries.len()`, `omitted = total_peers - displayed_peers`, `displayed_units = sum(e.count)`. |
 | `NavEdge.count` | `0` is **forbidden** (`ZeroMultiplicity`). `1` omits `x1`. `>= 2` emits ` x<count>`. |
-| `EgoMap` | Empty `nodes`/`edges`/`next_hops` emits `@ego <focus> hops=<H>` (`omitted=<N>` omitted when `0`). |
+| `EgoMap` | Must include the focus node at hop `0`; empty `edges`/`next_hops` emit no edge/cue lines (`omitted=<N>` omitted when `0`). |
 | `FederatedSlice` | Uncapped (`total_items == entries.len()`) omits `total=`. Capped (`total_items > entries.len()`) emits ` total=<total_items>`. Defaults `^durable` and `=` are omitted. |
 | `AspectDigest` | Empty lists always emit `[]` (`@aspect [] [] []`). `trunc` omitted unless `truncated == true`. |
 | `Strain` | `window >= 1` always required. When `tremor_count == 0`, `score` MUST be `0.00`, `trend` MUST be `steady`, and `top=` MUST be omitted. |
@@ -184,20 +184,22 @@ quoting so untrusted values can never masquerade as sigils or keywords:
    MUST NOT be the bare keyword `next` (must be quoted as `"next"`).
 6. **Absence marker `kind` (`atom_abs_kind`)**: Base Marain-1 atom also
    excluding leading `<` or `>` (direction sigils).
-8. **Hearsay claim**: Always emitted as a JSON-quoted string (`qstr`), never
+7. **Hearsay claim**: Always emitted as a JSON-quoted string (`qstr`), never
    bare.
-9. **Single-line text (`line_text`, used for `signature` and `imp`)**: Unquoted
+8. **Single-line text (`line_text`, used for `signature` and `imp`)**: Unquoted
    if non-empty, not starting with `"`, and containing no control or
    invisible/BiDi characters; otherwise JSON-quoted (`qstr`).
-10. **JSON quoting (`qstr`)**: Standard RFC 8259 string escapes (`\"`, `\\`,
-    `\/`, `\n`, `\r`, `\t`, `\b`, `\f`, `\uXXXX` with UTF-16 surrogate pairs for
-    non-BMP control/invisible chars). Control and invisible/BiDi characters are
-    always escaped.
-11. **Strict canonical decode**: `decode()` on `@1.0` frames enforces exact
+9. **JSON quoting (`qstr`)**: Standard RFC 8259 string escapes (`\"`, `\\`,
+   `\/`, `\n`, `\r`, `\t`, `\b`, `\f`, `\uXXXX` with UTF-16 surrogate pairs for
+   non-BMP control/invisible chars). Control and invisible/BiDi characters are
+   always escaped.
+10. **Strict canonical decode**: `decode()` on `@1.0` frames enforces exact
     canonicality (`encode(&frame) == input`), rejecting non-canonical floats,
     explicit silent defaults, over-quoted atoms, and out-of-order rings. Legacy
-    `@ok[/...]` decoding remains lenient (and rejects `@ok/<major>=1...` with
-    `DecodeError::UnsupportedVersion`).
+    `@ok[/...]` decoding remains lenient (and rejects unknown `@ok/<ver>`
+    versions with `DecodeError::UnsupportedVersion`). For untrusted or
+    LLM-authored drafts, opt in explicitly with `parse_llm` or
+    `parse_llm_with_options` (`LenientOptions`).
 
 ## Formal Grammar (Marain-1 EBNF)
 
@@ -284,7 +286,7 @@ cutover_state   = "pending" | "staged" | "committed" | "aborted" | "rolled_back"
 
 (* --- Ego Neighborhood Map (with frame-local %ring labels) --- *)
 
-ego_map         = "@ego " atom " hops=" uint [ " omitted=" uint_ge_1 ]
+ego_map         = "@ego " atom " hops=" ( "1" | "2" ) [ " omitted=" uint_ge_1 ]
                   { LF "  " ego_node }
                   { LF "  " ego_edge }
                   { LF "  " ego_cue } ;
@@ -362,9 +364,11 @@ header starts with `@ok ` or `@ok/<ver> `:
   reconstructed as `file + ":" + member` in original order).
 - Standalone line decoders (`decode_aspect_line`, `decode_tremor_line`,
   `decode_strain_line`, `decode_foil_line`) accept both Marain-1 and v0.3 line
-  forms; standalone encoders (`encode_aspect_compact`, `encode_tremor_line`,
-  `encode_strain_line`, `encode_foil_line`) emit the v0.3 line form, which
-  stored digests (for example Leyline writ and tremor stores) depend on.
+  forms; the existing standalone encoders (`encode_aspect_compact`,
+  `encode_tremor_line`, `encode_strain_line`, `encode_foil_line`) emit the v0.3
+  line form, which stored digests (for example Leyline writ and tremor stores)
+  depend on, while `encode_aspect_compact_v1` emits the compact `@aspect` line
+  in Marain-1 form.
 
 ## Line, Field, and Frame Size Limits
 
@@ -387,7 +391,7 @@ fail closed with `E_LIMIT_EXCEEDED`:
 | `MAX_EDGE_GROUPS` | 256 | Navigation edge groups |
 | `MAX_EDGES_PER_GROUP` | 4,096 | Displayed leaves per edge group |
 | `MAX_TAINT_LABELS` | 32 | Taint list per edge / leaf |
-| `MAX_EGO_HOPS` | 2 | `@ego` hop radius (`0..=2`) |
+| `MAX_EGO_HOPS` | 2 | `@ego` hop radius (`1..=2`; focus node is hop `0`) |
 | `MAX_EGO_NODES` | 256 | `@ego` nodes (and `%ring` range `1..=256`) |
 | `MAX_EGO_EDGES` | 512 | `@ego` edges |
 | `MAX_ATTENTION_CUES` | 32 | `@ego` `next` cues |
@@ -401,8 +405,8 @@ fail closed with `E_LIMIT_EXCEEDED`:
 ## Provenance & Integrity Algebra (Wave 4)
 
 An IR-level algebraic layer over the canonical semantic IR. It adds **no** text or
-binary wire syntax: every existing v0.3 / v0.2.1 / v0.1 frame, `MRN3` frame, and
-`orth` boundary is unchanged.
+binary wire syntax: every existing `@1.0` / v0.3 / v0.2.1 / v0.1 frame, `MRN3`
+frame, and `orth` boundary is unchanged.
 
 ### `Semiring` (`K`-relations)
 
@@ -509,8 +513,9 @@ the host's duty (`check_flow_verified`), and proofs are never parsed from the wi
 `integrity = source ⊓ ceiling`: `untrusted_prose` for any `@hearsay` or `@foil`
 marker, any `@tally` with an invalid digest, an `@edit` / `@cutover` with a missing or
 malformed pin, or a header/`@err` `act=` contradiction; `code_comment` for
-`act=PETITION`; otherwise unrestricted. The grade is quarantined when the header count
-is `?` or non-zero or the frame carries quarantined evidence.
+`act=PETITION`; otherwise unrestricted. The grade is quarantined when `header.quarantined`
+is `None` (`*` in Marain-1, `?` in v0.3) or non-zero, or when the frame carries
+quarantined evidence.
 `classify_frame_integrity` / `check_frame_integrity` use `source = repo_code`.
 
 ### `E_INTEGRITY_VIOLATION`

@@ -1,53 +1,92 @@
 # marain
 
-**Marain** is a zero-dependency, strictly reversible, token-efficient wire
-grammar and deterministic binary IPC codec for agent tool responses, shared
-across **Leyline**, **Summonr**, and **Scry**.
+Marain is a compact, structured message format — implemented as a Rust library —
+for the answers that software tools send to AI coding assistants.
 
-## Why Marain?
+When a code-search tool replies to an AI assistant in standard JSON, it repeats
+the same labels on every line and often leaves out what could not be checked.
+Marain replaces that boilerplate with short, line-by-line text (plus a matching
+binary format for tool-to-tool messaging) that stays completely reversible:
+encoding a message and decoding it back always reproduces the exact same data,
+and uncertainty — unsearched areas, unreadable files, or unverified claims — is
+marked directly in the message instead of hidden.
 
-JSON tool payloads repeat structural keys on every symbol and graph edge,
-burning context budget and hiding epistemic state (quarantined files, parse
-freezes, unsearched layers, or truncated caller lists). Marain v0.3.0 replaces
-repetitive JSON envelopes with a compact, line-oriented grammar (and a matching
-`MRN3` binary IPC format) that remains 100% bijective
-(`decode(&try_encode(&frame)?) == Ok(frame)` and
-`decode_binary(&encode_binary(&frame)?) == Ok(frame)`).
+## A Small Example
 
-### Measured Token Savings (v0.2.1 Offline Review)
+Suppose a code tool answers the question: *"What calls `verify` in `src/auth.rs`?"*
 
-Measured across 2,672 clean targets in five Python repositories (targets with
-2–25 incoming `CALLS` edges) and MCP replay benchmarks:
+In Marain, that answer is five lines:
 
-- **vs. JSON (`find` / `read`)**: **73.93%** median token savings on `find` and
-  **43.68%** on `read` (`o200k_base`, including the explicit quarantine header).
-- **Navigation grouping vs. Marain v0.1**:
-  - Proposed navigation with root marker, counts, sites, distinct callers:
-    **22.95%** (`o200k_base`) / **20.27%** (`cl100k_base`)
-  - Counts only on groups with repeats: **26.67%** (`o200k_base`) / **23.97%** (`cl100k_base`)
-  - Multiplicity on repeated callers only (`login x2`): **26.86%** (`o200k_base`) / **24.24%** (`cl100k_base`)
+```text
+@1.0 r7 !
+@ src/auth.rs:verify
+  <= CALLS
+    src/api.rs:login x2
+    src/api.rs:refresh
+```
 
-## Quickstart
+Reading it top to bottom:
+
+- `@1.0 r7 !` — Marain format `1.0`, task `r7`, and `!` indicating a direct
+  assertion rather than a tentative petition.
+- `@ src/auth.rs:verify` — the function being inspected.
+- `<= CALLS` — incoming (`<`) exact (`=`) call links.
+- `src/api.rs:login x2` and `src/api.rs:refresh` — `login` calls it twice, and
+  `refresh` calls it once.
+
+If part of a codebase was not searched or a file failed to parse, Marain attaches
+explicit markers (`_`, `|`, `@quarantined`, `@not_found`) so a reader or model
+cannot mistake "not checked" for "does not exist."
+
+## Status and Current Version
+
+Working Rust library, actively used by Kash's other tools, and not yet published
+on crates.io. Crate `0.3.0` (`Cargo.toml`) emits the **Marain-1 (`@1.0`)** wire
+format by default (`DEFAULT_VERSION` in `src/model.rs`), alongside the `MRN3`
+binary IPC format (`src/binary/mod.rs`), opt-in `@ok/0.3` emission, and backward
+decoding for `0.1`, `0.2`, `0.2.1`, and `0.3` frames.
+
+## Install
+
+Requires Rust `1.88` or newer (edition `2024`, zero runtime dependencies; see
+[Cargo.toml](Cargo.toml)). Add it from Git:
+
+```toml
+[dependencies]
+marain = { git = "https://github.com/cold-iced-tea/marain" }
+```
+
+## First Run
+
+From a local clone of `https://github.com/cold-iced-tea/marain`, run the
+doc-test (or `cargo test --locked` for the full suite):
+
+```sh
+cargo test --locked --doc
+```
+
+Output:
+
+```text
+   Doc-tests marain
+
+running 1 test
+test src/lib.rs - (line 23) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+```
+
+Building and round-tripping the example frame above in Rust:
 
 ```rust
 use marain::{
-    CpgRole, Direction, Durability, EdgeGroup, EdgeUnit, Frame, FrameBody,
-    Header, Illocution, LoopSignal, NavEdge, NavFrame, Provenance,
-    decode, decode_binary, encode_binary, try_encode,
+    Direction, EdgeGroup, EdgeUnit, Frame, FrameBody, Header, Illocution,
+    NavEdge, NavFrame, Provenance, decode, decode_binary, encode_binary,
+    try_encode,
 };
 
 let frame = Frame {
-    header: Header {
-        version: Some("0.3".into()),
-        task: "r7".into(),
-        updated: 1,
-        inv: vec!["c1".into()],
-        quarantined: Some(0),
-        loop_signal: LoopSignal::new("ok", 1),
-        illocution: Some(Illocution::Assert),
-        durability: Some(Durability::Durable),
-        wager: None,
-    },
+    header: Header::new("r7").with_illocution(Illocution::Assert),
     body: FrameBody::Navigation(NavFrame {
         root: "src/auth.rs:verify".into(),
         groups: vec![EdgeGroup {
@@ -58,8 +97,8 @@ let frame = Frame {
             total_peers: 2,
             total_units: 3,
             entries: vec![
-                NavEdge::new("src/api.rs:login", 2).with_cpg(CpgRole::Source, vec![]),
-                NavEdge::new("src/api.rs:refresh", 1).with_cpg(CpgRole::Source, vec![]),
+                NavEdge::new("src/api.rs:login", 2),
+                NavEdge::new("src/api.rs:refresh", 1),
             ],
         }],
     }),
@@ -73,122 +112,56 @@ let bytes = encode_binary(&frame).expect("valid binary IPC frame");
 assert_eq!(decode_binary(&bytes).expect("reversible binary decode"), frame);
 ```
 
-Wire output (v0.3 explicit framing, from `version: Some("0.3")`; `Header::new` would emit `@1.0`):
+## What It Includes
 
-```text
-@ok/0.3 task=r7 updated=1 inv=[c1] quarantined=0 loop=ok(1) act=ASSERT dur=durable
-@ src/auth.rs:verify
-  exact in CALLS 2 sites=3
-    src/api.rs:login x2 role=source
-    src/api.rs:refresh role=source
-```
+- **Reversible text and binary codecs**: canonical Marain-1 (`@1.0`) text wire
+  codec, deterministic `MRN3` binary IPC codec with hard pre-allocation caps
+  ([src/limits.rs](src/limits.rs)), strict `orth` cloister boundary
+  (`encode_orth` / `decode_orth`), and opt-in lenient ingest (`parse_llm`) for
+  LLM-authored drafts.
+- **Structured code and evidence frames**: symbol records, grouped navigation,
+  bounded `@ego` neighborhood maps with frame-local `%n` rings, hash-pinned
+  `@edit` / `@cutover` frames, federated `@slice` views, symbolic `@err`,
+  budget-capped `@aspect` digests, cryptographic `@tally` vs. untrusted
+  `@hearsay`, and `@tremor` / `@strain` / `@foil` markers.
+- **IR-level provenance, integrity, and calibration**: exact `K`-relation
+  semirings (`EpistemicGrade`, `WhyHowPoly`), a Biba integrity lattice with
+  endorsement checks (`IntegrityEnvelope`), and decision-theoretic calibration
+  (`ThresholdBrierRule`, `EValueMonitor`, `ConformalRiskGate`), plus Scry
+  display-primitive projection (`project_to_scry`).
 
-## Default wire version
+## How It Fits with Kash's Other Projects
 
-Marain-1 (`@1.0`, A6 "sigil rings") is the default output. `Header::new(task)`
-builds a header with `version = Some(DEFAULT_VERSION)` (`"1.0"`), so
-`try_encode` / `encode` of a frame built from it emits `@1.0 ...`.
+- **[Leyline](https://github.com/cold-iced-tea/leyline)** — live symbol graphs
+  for Rust and Python with incremental SQLite indexing, claim verification, and
+  MCP tools; encodes its tool responses using Marain.
+- **[Summonr](https://github.com/cold-iced-tea/summonr)** — constrains and runs
+  AI processes; exchanges structured tool outputs and evidence frames in Marain.
+- **[Scry](https://github.com/cold-iced-tea/scry)** — native Rust + GPUI 3D/4D
+  visualization engine for codebases, Lean 4 proofs, and execution traces;
+  Marain's `scry` module ([src/scry.rs](src/scry.rs)) projects frames into Scry
+  display primitives.
+- **Marain** (this repository) — the shared wire grammar, binary IPC codec, and
+  epistemic/integrity IR connecting those tools.
+- **[Cybernetics Lab](https://github.com/cold-iced-tea/cybernetics-lab)** —
+  empirical benchmarks, assays, and lab notebooks for Summonr, Scry, and
+  Leyline.
 
-- **Explicit v0.3**: build the header with `Header::v03(task)` (or set
-  `header.version = Some(V03_VERSION.into())`). Its output is byte-identical to
-  the v0.3 emitter before the switch. Leyline exposes the same choice as
-  `--format marain-v03` or `LEYLINE_MARAIN_FORMAT=marain-v03`.
-- **Legacy unversioned**: `header.version = None` still encodes the
-  unversioned `@ok task=...` header, and decodes back to `None`.
-- **Decoding is unchanged**: every v0.1, v0.2.1, v0.3 and `@1.0` frame decodes
-  exactly as before. A headerless UID frame (as written by `encode_uid`) decodes
-  with `version = Some(HEADERLESS_UID_VERSION)` (`"0.3"`), which is frozen and
-  independent of `DEFAULT_VERSION`. Only `@1.0` selects Marain-1. Any other
-  `@<major>` with major >= 1 is `UnsupportedVersion`, and `@ok/` accepts only
-  0.x versions. Frames are decoded whole, from a length-delimited carrier.
-- **`encode_uid`** keeps its headerless form for v0.3 frames. A Marain-1 frame
-  has no headerless form, so `encode_uid` emits it in full.
-- **Standalone line encoders** (`encode_aspect_compact`, `encode_foil_line`,
-  `encode_strain_line`, `encode_tremor_line`) still emit the v0.3 line form;
-  `encode_aspect_compact_v1` emits the compact `@aspect` line in Marain-1 form. The
-  matching line decoders accept both the v0.3 and the canonical Marain-1 line
-  forms. The v0.3 parse runs first, so lines accepted before decode unchanged.
-- **Rollback**: point `DEFAULT_VERSION` back at `V03_VERSION`. No data step is
-  needed, because stored frames carry their own version.
+## Documentation
 
-`PROTOCOL_VERSION` was removed. Use `V03_VERSION` for the v0.3 token and
-`DEFAULT_VERSION` for the default. Removing it changed no decode behavior.
-
-## Asymmetric I/O (Lenient LLM-Writer Ingest)
-
-Deterministic Rust emission (`encode` / `try_encode`) and strict tool-to-tool wire
-verification (`decode` / `decode_orth`) remain strictly canonical. For untrusted or
-LLM-authored drafts, opt in explicitly with `parse_llm` or `parse_llm_with_options`
-(`LenientOptions`), which normalize three mechanical writer traps before canonical
-re-emission (`decode(&try_encode(&frame)?) == Ok(frame)`):
-
-- **v0.3 group leaf-count lookahead**: accepts omitted or mismatched v0.3 edge-group
-  peer/unit counts and computes them from actual parsed leaves without pre-allocating
-  from untrusted counts (`@1.0` unaffected).
-- **Marain-1 (`@1.0`) redundant `x1`**: accepts `x1` on single-call navigation leaves
-  and normalizes to canonical count `1` (v0.3 unaffected).
-- **Marain-1 (`@1.0`) lexical provenance aliases**: accepts `<heur` (heuristic `<~` /
-  `~>` / `~`) and `<exact` (exact `<=` / `=>` / `=`) in A6 ring positions with exact
-  token boundaries (v0.3 unaffected).
-
-## Features
-
-- **Zero runtime dependencies**: pure Rust (`std` only, edition 2024).
-- **Explicit v0.3 framing & v0.2.1 backward compatibility**: flattened
-  `file:symbol` leaves, readable provenance (`exact`/`heuristic`/`dynamic`) and
-  direction (`in`/`out`), compact `encode_uid` mode, and full decoding of
-  v0.2.1 and v0.1 wire frames.
-- **Illocutionary & epistemic tags**: strict `act=ASSERT|PETITION` (with `?`
-  normalized fail-closed to `PETITION`), `dur=volatile|normal|durable`,
-  `conf=exact|heuristic|dynamic|unknown`, and explicit `@not_found`, scoped
-  `@none` / `@unknown` / `@unsearched`, `@quarantined`, `!stale`, and
-  `!suspended` markers.
-- **v0.3 structured frames**: `@edit` / `@cutover` with mandatory non-empty
-  hash pins, `@ego` bounded k-hop maps with CPG roles, taint labels, and
-  `current-attention` cues, `@slice` federated slices (omitting default
-  `dur=durable`/`conf=exact` while preserving bijective decode), symbolic `@err`
-  frames (rejecting phrase-shaped error prose), `@aspect` (compact surface digest,
-  hard-capped at `<= 150 B` with deterministic truncation), `@tally`
-  (hash-pinned primary evidence), `@hearsay` (`epistemic=hearsay`, unpinned
-  secondary prose claim strictly separated from `@tally`), `@tremor` (near-miss
-  precursor tag on a passing run with optional per-model baseline `mu_0`),
-  `@strain` (rolling precursor stress score in `[0.0, 1.0]` with trend
-  `rising | steady | cooling`), optional calibrated `wager=<f>` (calibrated
-  confidence stake in `[0.0, 1.0]`, where `UNKNOWN` / abstain carries zero wager
-  and zero forfeit cost), and `@foil` (AST-forged synthetic defect mutant
-  carrying unforgeable simulation marker `sim=true`).
-- **Deterministic binary IPC (`MRN3`) & Scry projection**: `encode_binary` /
-  `decode_binary` with strict pre-allocation resource caps and `project_to_scry`
-  for structured graph projection.
-- **Reversible atom escaping & fail-closed decoding**: untrusted paths,
-  Unicode, quotes, newlines, and control characters round-trip without
-  ambiguity; duplicate attributes and inconsistent truncation counts are
-  rejected fail-closed.
-- **Strict `orth` cloister boundary (`orth` = strict bijective wire boundary)**:
-  `encode_orth` / `decode_orth` enforce canonical Marain-1 or v0.3 wire format across
-  cloister walls, rejecting loose prose, unpinned `@hearsay`, duplicate
-  attributes, or non-canonical re-encodings with `E_ORTH_VIOLATION`.
-- **Provenance & integrity algebra**: exact `K`-relation semirings
-  (`EpistemicGrade` over confidence/durability/evidence/quarantine/taint, and
-  `WhyHowPoly`, the absorptive `PosBool[X]` provenance polynomial answering "does
-  this claim survive if X is invalidated?") plus a Biba integrity lattice
-  (`IntegrityLevel`, `IntegritySink`, `IntegrityEnvelope`) with robust
-  declassification (`EndorsementProof`), failing closed with
-  `E_INTEGRITY_VIOLATION`. IR-level only: no wire or binary changes.
-- **Decision-theoretic calibration**: `ThresholdBrierRule` (strictly proper
-  scoring of `wager=` with a zero-forfeit abstention floor), `EValueMonitor`
-  (anytime-valid e-value martingale and e-CUSUM over `@tremor`, projected into a
-  wire-valid `@strain`), and `ConformalRiskGate` (finite-sample conformal risk
-  control for auto-settle vs. escalate). IR-level only: no wire or binary changes.
-- **Marain-1 (v1.0, A6 "sigil rings")**: compact sigil-and-ring surface notation
-  (`@1.0 <task> ...`) with frame-local `%n` ego rings, ~30% fewer tokens than
-  v0.3 (~54% on `@ego`), and zero alias layer. Marain-1 is the **default**
-  emitter: see [Default wire version](#default-wire-version).
-  Decoder-enforceable grammar and prompt card ship in
-  [grammar/marain-1.gbnf](grammar/marain-1.gbnf) and
-  [grammar/marain-1-syntax-card.txt](grammar/marain-1-syntax-card.txt).
-- **MSRV**: Rust 1.88 (edition 2024).
-- **Formal specification**: see [SPEC.md](SPEC.md).
+- [docs/versions-and-migration.md](docs/versions-and-migration.md) — wire
+  versions (`@1.0`, `@ok/0.3`, legacy decoding), `encode_uid`, standalone line
+  codecs, rollback, and lenient LLM ingest (`parse_llm`).
+- [docs/capabilities.md](docs/capabilities.md) — full breakdown of frame bodies,
+  epistemic markers, `orth` boundary, provenance algebra, integrity lattice, and
+  calibration.
+- [SPEC.md](SPEC.md) — formal Marain-1 wire grammar specification, canonical
+  rules, limits, and mathematical definitions.
+- [grammar/marain-1.gbnf](grammar/marain-1.gbnf) — machine-readable GBNF grammar
+  for decoder-constrained generation.
+- [grammar/marain-1-syntax-card.txt](grammar/marain-1-syntax-card.txt) — compact
+  syntax reference card for language models.
+- [CHANGELOG.md](CHANGELOG.md) — unreleased changes and migration notes.
 
 ## License
 

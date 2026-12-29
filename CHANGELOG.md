@@ -36,6 +36,11 @@
 
 ### Added
 
+- `parse_llm`, `parse_llm_with_options`, and `LenientOptions`: explicit opt-in
+  lenient LLM-writer ingest normalizing v0.3 group leaf-count lookahead,
+  Marain-1 redundant `x1` leaves, and Marain-1 `<heur` / `<exact` provenance
+  aliases before canonical re-emission (strict `decode` / `decode_orth`
+  unchanged).
 - `Header::v03`, `V03_VERSION`, `DEFAULT_VERSION` and `HEADERLESS_UID_VERSION`.
 - `encode_aspect_compact_v1`: the standalone compact `@aspect` line in the canonical
   Marain-1 form (`@aspect [..] [..] [..]`), never longer than the v0.3 form.
@@ -58,8 +63,11 @@
   still decodes as `"0.3"` (`HEADERLESS_UID_VERSION`), frozen independently of
   the default.
 - Version dispatch: only `@1.0` selects Marain-1, any other major >= 1 is
-  `UnsupportedVersion`, `@ok/` accepts only 0.x, and frames are decoded whole.
-- Standalone line encoders still emit the v0.3 line form.
+  `UnsupportedVersion`, `@ok/` accepts only `0.1`, `0.2`, `0.2.1`, and `0.3`,
+  and frames are decoded whole.
+- Existing standalone line encoders (`encode_aspect_compact`,
+  `encode_tremor_line`, `encode_strain_line`, `encode_foil_line`) still emit
+  the v0.3 line form.
 
 ### Rollback
 
