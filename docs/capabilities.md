@@ -8,9 +8,11 @@ implemented in `marain`. For exact grammar rules and formulas, see
 
 - **Zero runtime dependencies**: pure Rust (`std` only, edition `2024`, MSRV
   `1.88`; see [Cargo.toml](../Cargo.toml)).
-- **Bijective round-trip**: for every valid `Frame`,
-  `decode(&try_encode(&frame)?) == Ok(frame)` and
-  `decode_binary(&encode_binary(&frame)?) == Ok(frame)`.
+- **Bijective round-trip (checked text and binary codecs)**: for every valid
+  `Frame`, `decode(&try_encode(&frame)?) == Ok(frame)` and
+  `decode_binary(&encode_binary(&frame)?) == Ok(frame)`. (Compact `encode_uid`
+  for v0.3 frames is conditional and drops symbol hashes; see
+  [versions-and-migration.md](versions-and-migration.md).)
 - **Reversible atom escaping and fail-closed decoding**: untrusted paths,
   Unicode, quotes, newlines, and control or invisible/BiDi formatting characters
   round-trip without ambiguity ([src/atom.rs](../src/atom.rs)); duplicate
@@ -30,37 +32,53 @@ implemented in `marain`. For exact grammar rules and formulas, see
 
 ## Frame Bodies and Epistemic Markers
 
-- **Illocutionary and epistemic tags**: strict `ASSERT` (`!`) vs. `PETITION`
-  (`?`), durability (`volatile` / `normal` / `durable`), confidence/provenance
-  (`exact` / `heuristic` / `dynamic` / `unknown`), and explicit `@not_found`,
-  scoped none / unknown / unsearched markers (`-` / `|` / `_` in Marain-1;
-  `@none` / `@unknown` / `@unsearched` in v0.3), `@quarantined`, `@stale`
-  (`!stale`), and `@suspended` (`!suspended`).
+Marain validates wire syntax, field shapes, and limits; computing and verifying
+hashes, signatures, coverage claims, or runtime isolation is the caller's
+responsibility.
+
+- **Illocutionary and epistemic tags**: `ASSERT` (`!`) vs. `PETITION` (`?`) —
+  legacy v0.3 `decode` normalizes `act=?` fail-closed to `PETITION` (re-emitting
+  `act=PETITION`), whereas `decode_orth` rejects `act=?` as non-canonical —
+  durability (`volatile` / `normal` / `durable`), confidence/provenance
+  (`exact` / `heuristic` / `dynamic` / `unknown`), and producer-supplied
+  `@not_found` (which also permits `do_not_infer=false`), scoped none / unknown
+  / unsearched markers (`-` / `|` / `_` in Marain-1; `@none` / `@unknown` /
+  `@unsearched` in v0.3), `@quarantined`, `@stale` (`!stale`), and `@suspended`
+  (`!suspended`).
 - **Symbols and grouped navigation**: `SymbolRecord` lists (with optional
   `@imports` and byte-counted verbatim `@src` spans) and `NavFrame` grouped
   caller/callee edges with multiplicity (`x2`, etc.), CPG roles, taint labels,
   and consistent truncation counts.
-- **Hash-pinned edits and cutovers**: `@edit` and `@cutover` frames requiring
-  non-empty cryptographic hash pins.
-- **Ego maps and federated slices**: `@ego` bounded k-hop maps (`1..=2` hops;
-  `MAX_EGO_HOPS` in [src/limits.rs](../src/limits.rs)) with frame-local `%n`
-  node rings in Marain-1, CPG roles, taint labels, and `next` /
-  `current-attention` cues; `@slice` federated cross-repo slices.
+- **Hash-tagged edits and cutovers**: `@edit` and `@cutover` frames requiring
+  non-empty pin syntax (either a prefixed `alg:hex` digest or `8..=128` even
+  lowercase hex digits; `is_valid_hash_pin` in [src/model.rs](../src/model.rs)).
+- **Ego maps and federated slices**: `@ego` bounded k-hop maps with frame-local
+  `%n` node rings in Marain-1, CPG roles, taint labels, and `next` /
+  `current-attention` cues (`hops` is restricted to `1..=2` by checked encoders,
+  legacy text decoding, and binary decoding, while Marain-1 `@1.0` text decoders
+  currently enforce only `hops <= 2` and accept a focus-only `hops=0` map;
+  `MAX_EGO_HOPS` in [src/limits.rs](../src/limits.rs)); `@slice` federated
+  cross-repo slices.
 - **Errors and digests**: symbolic `@err` frames (rejecting phrase-shaped error
   prose) and `@aspect` compact surface digests hard-capped at `<= 150` bytes
   (`MAX_ASPECT_COMPACT_BYTES` in [src/limits.rs](../src/limits.rs)) with
   deterministic truncation (`fit_aspect_budget`).
-- **Primary evidence vs. hearsay**: `#<id>` / `@tally` carries hash-pinned
-  primary evidence (`leyline_hash`, `signed_epitaph`, `tool_receipt`), strictly
-  separated from unpinned secondary prose claims in `>` / `@hearsay`.
+- **Digest-tagged tallies vs. hearsay labels**: `#<id>` / `@tally` carries a
+  `leyline_hash`, `signed_epitaph` (requiring `run_id`), or `tool_receipt`
+  (requiring `tool`) label plus a `sha256:`/`blake3:`/`sha512:` hex digest
+  token (`>= 16` even lowercase hex digits, permitting truncated hex;
+  `is_valid_tally_digest` in [src/model.rs](../src/model.rs)), separated on the
+  wire from unpinned `>` / `@hearsay` claims. Verifying the digest or signature
+  against underlying artifacts is up to the caller.
 - **Precursors, calibration, and synthetic foils**:
   - `@tremor` — near-miss precursor tag on a passing run with optional baseline.
   - `@strain` — rolling precursor stress score in `[0.0, 1.0]` with trend
     `rising`, `steady`, or `cooling`.
   - `wager` — optional calibrated confidence stake in `[0.0, 1.0]`, where
     `UNKNOWN` / abstain frames must carry zero wager.
-  - `@foil` — AST-forged synthetic defect mutant requiring mandatory simulation
-    isolation (`sim=true`).
+  - `@foil` — synthetic defect mutant marker requiring the `sim=true` flag
+    (implied in Marain-1, explicit in v0.3) and valid field/digest syntax;
+    enforcing runtime simulation isolation is the caller's responsibility.
 
 ## IR-Level Algebra and Calibration
 
@@ -78,7 +96,11 @@ binary syntax:
   (`EndorsementProof`), failing closed with `E_INTEGRITY_VIOLATION`.
 - **Decision-theoretic calibration** ([src/calibration.rs](../src/calibration.rs)):
   `ThresholdBrierRule` (strictly proper scoring of `wager` with a zero-forfeit
-  abstention floor), `EValueMonitor` (anytime-valid e-value martingale and
-  e-CUSUM over `@tremor`, projecting to a wire-valid `@strain`), and
-  `ConformalRiskGate` / `split_conformal_quantile` (finite-sample conformal risk
-  control for auto-settle vs. escalate).
+  abstention floor), `EValueMonitor` (an anytime-valid test-wealth martingale
+  under the null `E[x_t | F_{t-1}] <= mu0` plus an e-CUSUM change-point detector
+  whose null guarantee is average run length `>= 1/alpha`, not a level-`alpha`
+  test, projecting to a wire-valid `@strain`), `ConformalRiskGate` (bounding
+  expected loss `<= alpha` in finite samples assuming exchangeable calibration
+  and test cases, bounded loss in `[0, B]`, and zero loss on escalation), and
+  `split_conformal_quantile` (`>= 1 - alpha` coverage assuming exchangeability
+  of calibration and test scores).

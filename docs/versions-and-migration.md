@@ -83,11 +83,18 @@ Wire output:
 - **Marain-1 dispatch**: only `@1.0` selects the Marain-1 decoder. Any other
   `@<major>...` with `major >= 1` fails closed with `UnsupportedVersion`. Frames
   are decoded whole from a length-delimited carrier.
-- **Headerless UID frames**: `encode_uid` keeps its headerless form for v0.3
-  frames. A headerless UID frame decodes with
+- **Headerless UID frames (`encode_uid`)**: for legacy v0.3 frames,
+  `encode_uid` omits the `@ok/0.3` header only when the header matches the
+  frozen UID defaults (`task="default"`, `updated=0`, `inv=[]`,
+  `quarantined=None`, `loop=ok(0)`, no `act`/`dur`/`wager`,
+  `version=Some("0.3")`) and the frame has a non-empty body or at least one
+  marker ([src/codec/encode.rs](../src/codec/encode.rs)). It also omits
+  `sig=`/`body=`/`doc=` hashes on `SymbolRecord`s, so `encode_uid` is not
+  lossless for hashed symbols; use `try_encode` or `encode_binary` for exact
+  frame round-trips. A headerless UID frame decodes with
   `version = Some(HEADERLESS_UID_VERSION)` (`"0.3"`), frozen independently of
-  `DEFAULT_VERSION`. Because Marain-1 has no headerless form, `encode_uid` emits
-  `@1.0` frames in full.
+  `DEFAULT_VERSION`. Because Marain-1 has no headerless form, `encode_uid`
+  delegates to `try_encode` and emits `@1.0` frames in full.
 - **Standalone line codecs**: `encode_aspect_compact`, `encode_foil_line`,
   `encode_strain_line`, and `encode_tremor_line` continue to emit the v0.3 line
   form; `encode_aspect_compact_v1` emits the compact `@aspect` line in Marain-1
@@ -103,11 +110,15 @@ Wire output:
 
 ## Asymmetric I/O (Lenient LLM-Writer Ingest)
 
-Deterministic Rust emission (`encode` / `try_encode`) and strict tool-to-tool
-wire verification (`decode` / `decode_orth`) remain strictly canonical. For
-untrusted or LLM-authored drafts, opt in explicitly with `parse_llm` or
-`parse_llm_with_options` (`LenientOptions`), which normalize three mechanical
-writer traps before canonical re-emission
+Deterministic Rust emission (`encode` / `try_encode`) remains strictly
+canonical. On decode, `decode` enforces exact canonicality on Marain-1 (`@1.0`)
+frames while remaining lenient on legacy `@ok[/...]` frames (for example,
+normalizing `act=?` to `PETITION`, which re-encodes as `act=PETITION`);
+`decode_orth` enforces byte-for-byte canonicality across both `@1.0` and
+`@ok/0.3` and rejects aliases such as `act=?` as well as legacy
+`0.1`/`0.2`/`0.2.1` frames. For untrusted or LLM-authored drafts, opt in
+explicitly with `parse_llm` or `parse_llm_with_options` (`LenientOptions`),
+which normalize three mechanical writer traps before canonical re-emission
 (`decode(&try_encode(&frame)?) == Ok(frame)`):
 
 - **v0.3 group leaf-count lookahead**: accepts omitted or mismatched v0.3

@@ -196,10 +196,11 @@ quoting so untrusted values can never masquerade as sigils or keywords:
 10. **Strict canonical decode**: `decode()` on `@1.0` frames enforces exact
     canonicality (`encode(&frame) == input`), rejecting non-canonical floats,
     explicit silent defaults, over-quoted atoms, and out-of-order rings. Legacy
-    `@ok[/...]` decoding remains lenient (and rejects unknown `@ok/<ver>`
-    versions with `DecodeError::UnsupportedVersion`). For untrusted or
-    LLM-authored drafts, opt in explicitly with `parse_llm` or
-    `parse_llm_with_options` (`LenientOptions`).
+    `@ok[/...]` decoding remains lenient (returning `DecodeError::Syntax` for
+    empty or malformed `@ok/<ver>` tokens and `DecodeError::UnsupportedVersion`
+    for syntactically valid `major.minor[.patch]` versions outside `0.1`,
+    `0.2`, `0.2.1`, and `0.3`). For untrusted or LLM-authored drafts, opt in
+    explicitly with `parse_llm` or `parse_llm_with_options` (`LenientOptions`).
 
 ## Formal Grammar (Marain-1 EBNF)
 
@@ -287,9 +288,11 @@ cutover_state   = "pending" | "staged" | "committed" | "aborted" | "rolled_back"
 (* --- Ego Neighborhood Map (with frame-local %ring labels) --- *)
 
 ego_map         = "@ego " atom " hops=" ( "1" | "2" ) [ " omitted=" uint_ge_1 ]
-                  { LF "  " ego_node }
+                  LF "  " ego_node { LF "  " ego_node }
                   { LF "  " ego_edge }
                   { LF "  " ego_cue } ;
+                  (* Checked encoders, legacy text, and binary decoders require hops in 1..=2;
+                     Marain-1 text decoders currently enforce only hops <= 2 and accept a focus-only hops=0 map. *)
 
 ego_node        = "%" uint_ge_1 " " [ conf ] atom_node " " uint
                   [ " " role ] [ " " dur ] ;
@@ -391,7 +394,7 @@ fail closed with `E_LIMIT_EXCEEDED`:
 | `MAX_EDGE_GROUPS` | 256 | Navigation edge groups |
 | `MAX_EDGES_PER_GROUP` | 4,096 | Displayed leaves per edge group |
 | `MAX_TAINT_LABELS` | 32 | Taint list per edge / leaf |
-| `MAX_EGO_HOPS` | 2 | `@ego` hop radius (`1..=2`; focus node is hop `0`) |
+| `MAX_EGO_HOPS` | 2 | `@ego` hop radius (`1..=2` in checked encoders, legacy text, and binary decoders; Marain-1 text decoders currently enforce only `<= 2`; focus node is hop `0`) |
 | `MAX_EGO_NODES` | 256 | `@ego` nodes (and `%ring` range `1..=256`) |
 | `MAX_EGO_EDGES` | 512 | `@ego` edges |
 | `MAX_ATTENTION_CUES` | 32 | `@ego` `next` cues |

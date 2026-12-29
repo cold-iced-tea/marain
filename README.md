@@ -6,10 +6,11 @@ for the answers that software tools send to AI coding assistants.
 When a code-search tool replies to an AI assistant in standard JSON, it repeats
 the same labels on every line and often leaves out what could not be checked.
 Marain replaces that boilerplate with short, line-by-line text (plus a matching
-binary format for tool-to-tool messaging) that stays completely reversible:
-encoding a message and decoding it back always reproduces the exact same data,
-and uncertainty — unsearched areas, unreadable files, or unverified claims — is
-marked directly in the message instead of hidden.
+binary format for tool-to-tool messaging). Its standard text and binary codecs
+are reversible — encoding a valid message and decoding it back reproduces the
+exact same data — and give tools explicit labels for uncertainty like unsearched
+areas, unreadable files, or unverified claims. Marain only labels what a tool
+says it checked; it does not inspect code or verify claims itself.
 
 ## A Small Example
 
@@ -34,9 +35,9 @@ Reading it top to bottom:
 - `src/api.rs:login x2` and `src/api.rs:refresh` — `login` calls it twice, and
   `refresh` calls it once.
 
-If part of a codebase was not searched or a file failed to parse, Marain attaches
-explicit markers (`_`, `|`, `@quarantined`, `@not_found`) so a reader or model
-cannot mistake "not checked" for "does not exist."
+When a tool reports that part of a codebase was not searched or a file failed to
+parse, Marain gives it explicit markers (`_`, `|`, `@quarantined`, `@not_found`)
+so a reader or model can distinguish "not checked" from "not found."
 
 ## Status and Current Version
 
@@ -46,20 +47,22 @@ format by default (`DEFAULT_VERSION` in `src/model.rs`), alongside the `MRN3`
 binary IPC format (`src/binary/mod.rs`), opt-in `@ok/0.3` emission, and backward
 decoding for `0.1`, `0.2`, `0.2.1`, and `0.3` frames.
 
-In Cybernetics Lab tests using `@ok/0.3` framing, Marain did not beat plain
-English when a small AI model (`qwen2.5-coder:7b`) reviewed code: 128 of 240
-exact verdicts against 135 of 240 for plain English
-([exp56r_deleaked.json](https://github.com/cold-iced-tea/cybernetics-lab/blob/master/benchmarks/results/exp56r_deleaked.json)).
+In Cybernetics Lab tests, wrapping code-review diffs in a two-line `@ok/0.3`
+prompt header (while still asking for a JSON verdict) did not beat a
+plain-English prompt on a small local model (`qwen2.5-coder:7b`): 128 of 240
+exact verdicts against 135 of 240, a null difference (`p = 0.1435` across 159
+input clusters;
+[exp56r_deleaked.json](https://github.com/cold-iced-tea/cybernetics-lab/blob/master/benchmarks/results/exp56r_deleaked.json)).
 When the same model had to write experimental `@ok/0.3`-header text variants
 without grammar constraints, it made parse errors on nearly every turn — only 2
 of 192 lexical-arrow outputs and 6 of 192 A6-arrow outputs parsed
 ([exp73_stage1_telephone_retraction.json](https://github.com/cold-iced-tea/cybernetics-lab/blob/master/benchmarks/results/exp73_stage1_telephone_retraction.json)).
 What this repository does show Marain working well for is the software side:
 deterministic, reversible text and `MRN3` binary round-trips with hard size
-caps ([src/limits.rs](src/limits.rs)), explicit separation of verified evidence
-from hearsay and unsearched gaps, and a machine-readable grammar
-([grammar/marain-1.gbnf](grammar/marain-1.gbnf)) plus opt-in `parse_llm`
-cleanup when models write text.
+caps ([src/limits.rs](src/limits.rs)), explicit wire labels separating
+digest-tagged records from hearsay and unsearched gaps, and a machine-readable
+grammar ([grammar/marain-1.gbnf](grammar/marain-1.gbnf)) plus opt-in
+`parse_llm` cleanup when models write text.
 
 ## Install
 
@@ -73,10 +76,12 @@ marain = { git = "https://github.com/cold-iced-tea/marain" }
 
 ## First Run
 
-From a local clone of `https://github.com/cold-iced-tea/marain`, run the
-doc-test (or `cargo test --locked` for the full suite):
+Clone the repository and run the doc-test (or `cargo test --locked` for the full
+suite):
 
 ```sh
+git clone https://github.com/cold-iced-tea/marain.git
+cd marain
 cargo test --locked --doc
 ```
 
@@ -135,10 +140,10 @@ assert_eq!(decode_binary(&bytes).expect("reversible binary decode"), frame);
   (`encode_orth` / `decode_orth`), and opt-in lenient ingest (`parse_llm`) for
   LLM-authored drafts.
 - **Structured code and evidence frames**: symbol records, grouped navigation,
-  bounded `@ego` neighborhood maps with frame-local `%n` rings, hash-pinned
+  bounded `@ego` neighborhood maps with frame-local `%n` rings, hash-tagged
   `@edit` / `@cutover` frames, federated `@slice` views, symbolic `@err`,
-  budget-capped `@aspect` digests, cryptographic `@tally` vs. untrusted
-  `@hearsay`, and `@tremor` / `@strain` / `@foil` markers.
+  budget-capped `@aspect` digests, digest-tagged `@tally` vs. `@hearsay` labels,
+  and `@tremor` / `@strain` / `@foil` markers.
 - **IR-level provenance, integrity, and calibration**: exact `K`-relation
   semirings (`EpistemicGrade`, `WhyHowPoly`), a Biba integrity lattice with
   endorsement checks (`IntegrityEnvelope`), and decision-theoretic calibration
